@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import app.geostamp.editor.StampText
 import app.geostamp.stamp.StampLayout
+import app.geostamp.stamp.StampDesign
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -22,15 +23,20 @@ class PhotoExporter(
     private val decoder: PhotoDecoder,
     private val sourceLabel: String,
 ) {
-    suspend fun save(source: Uri, stamp: StampText, document: Uri?) = withContext(Dispatchers.IO) {
+    suspend fun save(
+        source: Uri,
+        stamp: StampText,
+        document: Uri?,
+        design: StampDesign = StampDesign(),
+    ) = withContext(Dispatchers.IO) {
         require(document != source)
         val bitmap = decoder.original(source)
         try {
             currentCoroutineContext().ensureActive()
             val width = bitmap.width.toFloat()
             val height = bitmap.height.toFloat()
-            StampLayout(stamp, sourceLabel, width / height)
-                .draw(Canvas(bitmap), RectF(0f, 0f, width, height))
+            StampLayout(stamp, sourceLabel, width / height, design.style, design.logo, design.customFont)
+                .draw(Canvas(bitmap), RectF(0f, 0f, width, height), design.position)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 publish(bitmap)
             } else {

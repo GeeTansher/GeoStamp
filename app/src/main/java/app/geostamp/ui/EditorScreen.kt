@@ -15,7 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -25,10 +25,13 @@ import androidx.compose.ui.tooling.preview.Preview as ComposePreview
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import app.geostamp.R
+import app.geostamp.editor.Draft
+import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorState
 import app.geostamp.editor.SaveNotice
 import app.geostamp.editor.StampDetails
 import app.geostamp.photo.PhotoDecoder
+import app.geostamp.stamp.StampDesign
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -37,7 +40,8 @@ fun EditorScreen(
     state: EditorState,
     decoder: PhotoDecoder,
     onPick: () -> Unit,
-    onEdit: (StampDetails) -> Unit,
+    onPickLogo: () -> Unit,
+    onAction: (EditorAction) -> Unit,
     onSave: () -> Unit,
     onDismissNotice: () -> Unit,
 ) {
@@ -49,6 +53,14 @@ fun EditorScreen(
                 SaveNotice.DOCUMENT -> R.string.saved_document
                 SaveNotice.TOO_LARGE -> R.string.too_large
                 SaveNotice.FAILED -> R.string.save_failed
+                SaveNotice.LOGO_FAILED -> R.string.logo_failed
+                SaveNotice.FONT_FAILED -> R.string.font_failed
+                SaveNotice.PRESET_FAILED -> R.string.preset_failed
+                SaveNotice.PRESET_SAVED -> R.string.preset_saved
+                SaveNotice.PLACE_SAVED -> R.string.place_saved
+                SaveNotice.PLACE_FAILED -> R.string.place_failed
+                SaveNotice.MAP_FAILED -> R.string.map_failed
+                SaveNotice.MAP_LIMIT -> R.string.map_limit
             },
         )
         LaunchedEffect(it) {
@@ -62,7 +74,7 @@ fun EditorScreen(
                 Welcome(onPick)
             } else {
                 val preview = key(state.photo) { loadPreview(state.photo, decoder) }
-                Editor(state, preview, onPick, onEdit, onSave)
+                Editor(state, preview, onPick, onPickLogo, onAction, onSave)
             }
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
@@ -74,7 +86,8 @@ private fun Editor(
     state: EditorState,
     preview: Preview,
     onPick: () -> Unit,
-    onEdit: (StampDetails) -> Unit,
+    onPickLogo: () -> Unit,
+    onAction: (EditorAction) -> Unit,
     onSave: () -> Unit,
 ) {
     Column(
@@ -82,25 +95,42 @@ private fun Editor(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onPick, enabled = !state.saving) {
-                Text(stringResource(R.string.change_photo))
+            Box(Modifier.weight(1f)) {
+                TextButton(onClick = onPick, enabled = !state.busy) {
+                    Text(stringResource(R.string.change_photo))
+                }
             }
-            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { onAction(EditorAction.Undo) }, enabled = state.canUndo && !state.busy) {
+                Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.undo))
+            }
+            IconButton(onClick = { onAction(EditorAction.Redo) }, enabled = state.canRedo && !state.busy) {
+                Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.redo), Modifier.graphicsLayer { scaleX = -1f })
+            }
             Button(
                 onClick = onSave,
-                enabled = preview is Preview.Ready && state.details.canSave && !state.saving,
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                enabled = preview is Preview.Ready && state.details.canSave && !state.busy && !state.loadingMap,
             ) {
                 Text(stringResource(if (state.saving) R.string.saving else R.string.save_copy))
             }
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val photo: @Composable () -> Unit = {
-                Box(
+                Column(
                     Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)),
-                    contentAlignment = Alignment.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     when (preview) {
-                        is Preview.Ready -> PhotoPreview(preview.image, state.details.stamp())
+                        is Preview.Ready -> {
+                            Box(Modifier.weight(1f)) {
+                                PhotoPreview(preview.image, state.draft.stamp(), state.design, onAction, !state.busy)
+                                if (state.updatingDesign || state.loadingMap) LinearProgressIndicator(Modifier.fillMaxWidth())
+                            }
+                            PositionPicker(state.design.position, {
+                                onAction(EditorAction.Design(state.design.copy(position = it)))
+                            }, !state.busy)
+                        }
                         Preview.Error -> Text(stringResource(R.string.load_failed), Modifier.padding(24.dp))
                         Preview.Loading -> Text(stringResource(R.string.loading))
                     }
@@ -109,13 +139,13 @@ private fun Editor(
             if (maxWidth >= 640.dp && maxWidth > maxHeight) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Box(Modifier.weight(1f)) { photo() }
-                    EditorControls(state.details, onEdit, Modifier.weight(1f))
+                    EditorControls(state, onAction, onPickLogo, Modifier.weight(1f))
                 }
             } else {
                 val controlsHeight = (maxHeight * 0.55f).coerceAtMost(320.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.weight(1f)) { photo() }
-                    EditorControls(state.details, onEdit, Modifier.height(controlsHeight))
+                    EditorControls(state, onAction, onPickLogo, Modifier.height(controlsHeight))
                 }
             }
         }
@@ -136,18 +166,24 @@ private fun GeoStampHome() {
 private fun EditorPreview() {
     val resources = LocalResources.current
     val photo = remember(resources) { resources.getDrawable(R.drawable.sample_hills, null).toBitmap(720, 840) }
-    val details = StampDetails(
-        dateTime = LocalDateTime.of(2026, 10, 18, 6, 42),
-        zone = ZoneId.of("Asia/Kolkata"),
-        title = stringResource(R.string.sample_place),
-        note = "Morning at the lake",
-    )
+    val details = sampleDetails()
     GeoStampTheme {
         Surface {
-            Editor(EditorState(details = details), Preview.Ready(photo), {}, {}, {})
+            Editor(EditorState(draft = Draft(details)), Preview.Ready(photo), {}, {}, {}, {})
         }
     }
 }
+
+@Composable
+private fun sampleDetails() = StampDetails(
+    dateTime = LocalDateTime.of(2026, 10, 18, 6, 42),
+    zone = ZoneId.of("Asia/Kolkata"),
+    title = stringResource(R.string.sample_place),
+    note = stringResource(R.string.sample_note),
+    showCoordinates = true,
+    latitude = "29.39",
+    longitude = "79.45",
+)
 
 @Composable
 private fun Welcome(onPick: () -> Unit) {
@@ -163,21 +199,16 @@ private fun Welcome(onPick: () -> Unit) {
             }
             Text(stringResource(R.string.tagline), style = MaterialTheme.typography.bodyLarge)
             Surface(shape = RoundedCornerShape(24.dp)) {
-                Box(contentAlignment = Alignment.BottomStart) {
-                    Image(
-                        painterResource(R.drawable.sample_hills), null,
-                        Modifier.fillMaxWidth().aspectRatio(1.08f), contentScale = ContentScale.Crop,
-                    )
+                Box(Modifier.fillMaxWidth().aspectRatio(1.08f), contentAlignment = Alignment.TopStart) {
+                    val resources = LocalResources.current
+                    val image = remember(resources) { resources.getDrawable(R.drawable.sample_hills, null).toBitmap(1080, 1000) }
+                    PhotoPreview(image, sampleDetails().stamp(), StampDesign(), {}, false)
                     Surface(
-                        Modifier.padding(16.dp).fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                        Modifier.padding(12.dp), shape = RoundedCornerShape(16.dp),
                         color = Color(0xEE082E29), contentColor = Color.White,
                     ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(stringResource(R.string.sample_preview_label), color = Color(0xFFE1FFAB), style = MaterialTheme.typography.labelMedium)
-                            Text(stringResource(R.string.sample_place), style = MaterialTheme.typography.titleLarge)
-                            Text(stringResource(R.string.sample_time), style = MaterialTheme.typography.bodyMedium)
-                            Text(stringResource(R.string.sample_coordinates), style = MaterialTheme.typography.bodyMedium)
-                        }
+                        Text(stringResource(R.string.sample_preview_label), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            color = Color(0xFFE1FFAB), style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

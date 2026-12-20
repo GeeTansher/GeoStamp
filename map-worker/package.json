@@ -1,0 +1,13 @@
+{
+  "name": "geostamp-map-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "deploy": "wrangler deploy",
+    "set-key": "wrangler secret put GEOAPIFY_API_KEY"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}

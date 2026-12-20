@@ -4,7 +4,7 @@
     <string name="choose_photo">Choose a photo</string>
     <string name="change_photo">Change photo</string>
     <string name="privacy">Only the photo you choose. Your original stays untouched.</string>
-    <string name="source_label">GALLERY  /  MANUAL DETAILS</string>
+    <string name="source_label">MANUAL</string>
     <string name="load_failed">Couldn’t open this photo. Choose another image.</string>
     <string name="loading">Opening photo…</string>
     <string name="save_copy">Save copy</string>
@@ -18,7 +18,7 @@
     <string name="location">Location</string>
     <string name="title">Place or project</string>
     <string name="title_hint">e.g. Nainital, Uttarakhand</string>
-    <string name="note">Note (optional)</string>
+    <string name="note">Address or note (optional)</string>
     <string name="note_hint">Add a caption</string>
     <string name="date">Date</string>
     <string name="time">Time</string>
@@ -36,7 +36,88 @@
     <string name="check_coordinates">Check latitude and longitude in Location.</string>
     <string name="sample_preview_label">SAMPLE PREVIEW</string>
     <string name="photo_preview_description">Photo preview</string>
+    <string name="position_hint">Drag, pinch or tap here to align</string>
+    <string name="position_title">Stamp position</string>
+    <string name="reset_position">Reset position</string>
+    <string-array name="stamp_positions">
+        <item>Top left</item>
+        <item>Top center</item>
+        <item>Top right</item>
+        <item>Middle left</item>
+        <item>Center</item>
+        <item>Middle right</item>
+        <item>Bottom left</item>
+        <item>Bottom center</item>
+        <item>Bottom right</item>
+    </string-array>
     <string name="sample_place">Nainital, Uttarakhand</string>
-    <string name="sample_time">18 Oct 2026  /  06:42 IST</string>
-    <string name="sample_coordinates">29.39 N  /  79.45 E</string>
+    <string name="sample_note">Mall Road, Nainital</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="style">Style</string>
+    <string-array name="style_sections">
+        <item>Looks</item><item>Size</item><item>Logo</item><item>Saved</item>
+    </string-array>
+    <string-array name="templates">
+        <item>Classic</item><item>Card</item><item>Simple</item>
+    </string-array>
+    <string-array name="palettes">
+        <item>Ink</item><item>Forest</item><item>Ocean</item><item>Paper</item>
+    </string-array>
+    <string-array name="fonts">
+        <item>Sans</item><item>Serif</item><item>Mono</item>
+    </string-array>
+    <string name="text_size">Text size</string>
+    <string name="opacity">Background opacity</string>
+    <string name="stamp_size">Stamp size</string>
+    <string name="rotation">Rotation</string>
+    <string name="reset">Reset</string>
+    <string name="pinch_hint">Pinch or twist with two fingers. The stamp shrinks to fit at the edges.</string>
+    <string name="badge_name">Badge name</string>
+    <string name="choose_logo">Choose logo</string>
+    <string name="change_logo">Change logo</string>
+    <string name="remove_logo">Remove</string>
+    <string name="logo_size">Logo size</string>
+    <string name="logo_failed">Couldn’t load that logo. Try another image.</string>
+    <string name="import_font">Import font (TTF or OTF)</string>
+    <string name="change_font">Custom font active · Change</string>
+    <string name="font_failed">Choose a valid TTF or OTF font up to 2 MB.</string>
+    <string name="preset_failed">Couldn’t access this preset. Try again.</string>
+    <string name="preset_saved">Stamp design saved on this device</string>
+    <string name="preset_hint">Save the style, logo and position only. Tap a saved design to apply it.</string>
+    <string name="preset_name">Preset name</string>
+    <string name="save">Save</string>
+    <string name="replace">Replace</string>
+    <string name="delete">Delete</string>
+    <string name="confirm_delete">Delete “%1$s”?</string>
+    <string name="camera_denied">Allow Camera in Settings to take a photo, or use the gallery.</string>
+    <string name="camera_failed">Couldn’t capture a photo. Check your camera or choose a gallery image.</string>
+    <string name="take_photo">Take a photo</string>
+    <string name="gallery">Choose from gallery</string>
+    <string name="capture">Capture</string>
+    <string name="flip">Flip</string>
+    <string name="use_location">Use my location</string>
+    <string name="cancel_location">Cancel location</string>
+    <string name="location_denied">Location access denied. Enter coordinates or select a saved place.</string>
+    <string name="location_failed">No recent location. Turn on location services and try again, or enter coordinates.</string>
+    <string name="place_saved">Place saved on this device</string>
+    <string name="place_failed">Couldn’t access saved places. Try again.</string>
+    <string name="saved_places">Saved places (%1$d)</string>
+    <string name="no_places">Add a place name in Details, then enter coordinates or use your location to save a place.</string>
+    <string name="name_place">Add a place name in Details to save this location.</string>
+    <string name="save_place">Save “%1$s”</string>
+    <string name="update_place">Update “%1$s”</string>
+    <string name="confirm_place_delete">Delete saved place “%1$s”?</string>
+    <string name="search_places">Search by name or address</string>
+    <string name="add_map">Add map</string>
+    <string name="remove_map">Remove map</string>
+    <string name="cancel_map">Cancel map</string>
+    <string name="add_qr">Add QR</string>
+    <string name="remove_qr">Remove QR</string>
+    <string name="map_failed">Map unavailable. Check your connection, coordinates or quota and try again.</string>
+    <string name="map_limit">Map request limit reached. Try again later.</string>
+    <string name="map_unconfigured">Maps aren’t connected in this build. QR still works and opens Google Maps.</string>
+    <string name="map_privacy">Add map sends coordinates, not the photo, to Geoapify through GeoStamp. QR is generated on-device and opens Google Maps.</string>
+    <string name="powered_by">Powered by Geoapify</string>
+    <string name="map_credit">© OpenStreetMap contributors</string>
 </resources>

@@ -4,6 +4,10 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import app.geostamp.location.LocationMedia
+
+enum class PhotoSource { GALLERY, CAMERA, CAMERA_EDITED }
+enum class CoordinateSource { MANUAL, SAVED, DEVICE }
 
 data class StampDetails(
     val dateTime: LocalDateTime,
@@ -13,23 +17,42 @@ data class StampDetails(
     val latitude: String = "",
     val longitude: String = "",
     val showCoordinates: Boolean = false,
+    val photoSource: PhotoSource = PhotoSource.GALLERY,
+    val coordinateSource: CoordinateSource = CoordinateSource.MANUAL,
 ) {
     val validLatitude get() = latitude.isCoordinate(90)
     val validLongitude get() = longitude.isCoordinate(180)
     val validTime get() = zone.rules.getValidOffsets(dateTime).isNotEmpty()
     val canSave get() = validTime && (!showCoordinates || validLatitude && validLongitude)
 
-    fun stamp(): StampText {
+    val point get() = if (showCoordinates && validLatitude && validLongitude) {
+        Point(latitude.trim(), longitude.trim())
+    } else null
+
+    fun edited(next: StampDetails): StampDetails {
+        val timeChanged = dateTime != next.dateTime || zone != next.zone
+        val moved = latitude != next.latitude || longitude != next.longitude
+        return next.copy(
+            photoSource = if (timeChanged && photoSource == PhotoSource.CAMERA) PhotoSource.CAMERA_EDITED else photoSource,
+            coordinateSource = if (moved) CoordinateSource.MANUAL else coordinateSource,
+        )
+    }
+
+    fun stamp(media: LocationMedia? = null): StampText {
         val offset = zone.rules.getValidOffsets(dateTime).firstOrNull()
+        val displayTime = dateTime.format(timestampFormat)
+        val utc = offset?.let { "UTC${it.id.replace("Z", "+00:00")}" }
+        val point = point
         return StampText(
             title = title.trim(),
             note = note.trim(),
-            timestamp = offset?.let {
-                "${dateTime.format(timestampFormat)}  ${zone.id} (UTC${it.id.replace("Z", "+00:00")})"
-            }.orEmpty(),
-            coordinates = if (showCoordinates && validLatitude && validLongitude) {
-                "${latitude.trim()}, ${longitude.trim()}"
-            } else "",
+            timestamp = utc?.let { "$displayTime  ${zone.id} ($it)" }.orEmpty(),
+            compactTime = utc?.let { "$displayTime  $it" }.orEmpty(),
+            latitude = point?.latitude.orEmpty(),
+            longitude = point?.longitude.orEmpty(),
+            photoSource = photoSource,
+            coordinateSource = if (point == null) null else coordinateSource,
+            media = media?.takeIf { it.point == point },
         )
     }
 
@@ -47,9 +70,18 @@ data class StampDetails(
     }
 }
 
+data class Point(val latitude: String, val longitude: String)
+
 data class StampText(
     val title: String,
     val note: String,
     val timestamp: String,
-    val coordinates: String,
-)
+    val compactTime: String,
+    val latitude: String,
+    val longitude: String,
+    val photoSource: PhotoSource,
+    val coordinateSource: CoordinateSource?,
+    val media: LocationMedia?,
+) {
+    val coordinates get() = if (latitude.isEmpty() || longitude.isEmpty()) "" else "$latitude, $longitude"
+}

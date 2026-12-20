@@ -10,14 +10,29 @@ import android.graphics.Color
 import android.graphics.RectF
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.MotionEvent
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModelProvider
+import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorViewModel
 import app.geostamp.editor.StampDetails
+import app.geostamp.location.LocationMedia
+import app.geostamp.location.qrCode
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.PhotoExporter
-import app.geostamp.stamp.StampLayout
+import app.geostamp.stamp.*
+import app.geostamp.ui.PhotoPreview
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -31,6 +46,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
@@ -57,12 +73,86 @@ class PhotoPipelineTest {
             val uri = Uri.fromFile(photo)
             val editor = ViewModelProvider(controller.get())[EditorViewModel::class.java]
             editor.select(uri)
-            editor.edit(details)
+            editor.action(EditorAction.Details(details))
+            editor.action(EditorAction.Design(StampDesign(StampPosition(1f, 0f))))
             editor.select(null)
             controller.recreate()
             val restored = ViewModelProvider(controller.get())[EditorViewModel::class.java].state.value
             assertEquals(uri, restored.photo)
             assertEquals(details, restored.details)
+            assertEquals(StampPosition(1f, 0f), restored.design.position)
+            editor.action(EditorAction.Undo)
+            assertEquals(StampPosition(), editor.state.value.design.position)
+            editor.action(EditorAction.Redo)
+            assertEquals(restored.design, editor.state.value.design)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun dragStartsOnStampAndTwoFingersScaleAndRotateTogether() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val position = mutableStateOf(StampPosition())
+            val image = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+            val text = details.stamp()
+            activity.setContent {
+                PhotoPreview(image, text, StampDesign(position.value), {
+                    if (it is EditorAction.Design) position.value = it.value.position
+                }, true)
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            val view = activity.findViewById<View>(android.R.id.content)
+            val cx = view.width / 2f
+            val cy = view.height / 2f
+            val half = minOf(cx, cy)
+            assertTrue(half > 0f)
+            val photo = RectF(cx - half, cy - half, cx + half, cy + half)
+            val layout = StampLayout(text, activity.getString(R.string.source_label), 1f)
+            val card = layout.bounds(photo)
+            fun drag(x: Float, y: Float) {
+                val time = SystemClock.uptimeMillis()
+                fun send(action: Int, px: Float, py: Float, delay: Long) {
+                    val event = MotionEvent.obtain(time, time + delay, action, px, py, 0)
+                    view.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                send(MotionEvent.ACTION_DOWN, x, y, 0)
+                send(MotionEvent.ACTION_MOVE, cx, cy, 16)
+                send(MotionEvent.ACTION_UP, cx, cy, 32)
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            drag(cx, photo.top + 1f)
+            assertEquals(StampPosition(), position.value)
+            drag(card.centerX(), card.centerY())
+            assertEquals(StampPosition(0.5f, 0.5f), position.value)
+            val time = SystemClock.uptimeMillis() + 50
+            val radius = half / 3
+            fun touch(action: Int, count: Int, dx: Float, dy: Float, delay: Long) {
+                val pointers = Array(count) { index ->
+                    MotionEvent.PointerProperties().apply { id = index; toolType = MotionEvent.TOOL_TYPE_FINGER }
+                }
+                val points = Array(count) { index ->
+                    MotionEvent.PointerCoords().apply {
+                        x = cx + (if (index == 0) -dx else dx)
+                        y = cy + (if (index == 0) -dy else dy)
+                        pressure = 1f
+                    }
+                }
+                val event = MotionEvent.obtain(time, time + delay, action, count, pointers, points,
+                    0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+                view.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+            touch(MotionEvent.ACTION_DOWN, 1, radius, 0f, 0)
+            touch(MotionEvent.ACTION_POINTER_DOWN or second, 2, radius, 0f, 10)
+            touch(MotionEvent.ACTION_MOVE, 2, 0f, radius / 2, 24)
+            touch(MotionEvent.ACTION_POINTER_UP or second, 2, 0f, radius / 2, 32)
+            touch(MotionEvent.ACTION_UP, 1, 0f, radius / 2, 48)
+            assertEquals(0.5f, position.value.scale, 0.01f)
+            assertEquals(90f, position.value.rotation, 0.1f)
         } finally {
             controller.pause().stop().destroy()
         }
@@ -85,13 +175,14 @@ class PhotoPipelineTest {
         val preview = decoder.preview(source)
         assertEquals(800, preview.width)
         assertEquals(1600, preview.height)
-        val label = "GALLERY / MANUAL DETAILS"
+        val label = "MANUAL"
         val layout = StampLayout(details.stamp(), label, 0.5f)
-        layout.draw(Canvas(preview), RectF(0f, 0f, 800f, 1600f))
+        val position = StampPosition(1f, 0f)
+        layout.draw(Canvas(preview), RectF(0f, 0f, 800f, 1600f), position)
 
         val gallery = registerGallery()
         val exporter = PhotoExporter(resolver, decoder, label)
-        runBlocking { exporter.save(source, details.stamp(), null) }
+        runBlocking { exporter.save(source, details.stamp(), null, StampDesign(position)) }
         assertEquals(listOf(1, 0), gallery.pending)
         assertArrayEquals(original, file.readBytes())
         assertNull(ExifInterface(gallery.output).latLong)
@@ -99,12 +190,107 @@ class PhotoPipelineTest {
         assertEquals(1600, copy.width)
         assertEquals(3200, copy.height)
         assertEquals(Color.WHITE, copy.getPixel(5, 5))
-        val card = layout.bounds(RectF(0f, 0f, 800f, 1600f))
+        val card = layout.bounds(RectF(0f, 0f, 800f, 1600f), position)
+        assertTrue(card.top < 80f && card.right > 720f)
+        assertEquals(Color.WHITE, copy.getPixel(100, 3050))
         val x = card.left.toInt() + 10
         val y = card.centerY().toInt()
         assertTrue(Color.red(preview.getPixel(x, y)) < 100)
         assertTrue(Color.red(copy.getPixel(2 * x, 2 * y)) < 100)
         assertTrue(Color.red(copy.getPixel(2 * x - 40, 2 * y)) > 230)
+    }
+
+    @Test fun customBadgeSurvivesRelaunchAndRotationInTheExport() {
+        val logoFile = folder.newFile("logo.png")
+        val logo = Bitmap.createBitmap(1200, 600, Bitmap.Config.ARGB_8888)
+        logo.eraseColor(Color.MAGENTA)
+        logoFile.outputStream().use { logo.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val decoder = PhotoDecoder(resolver)
+        val sampled = decoder.logo(Uri.fromFile(logoFile))
+        assertTrue(sampled.width <= 384 && sampled.width == sampled.height * 2)
+        val style = StampStyle(StampTemplate.CARD, StampPalette.OCEAN, StampFont.SERIF, 1.1f, 0.65f, 1.5f, "Studio")
+        val design = StampDesign(StampPosition(0.5f, 0.5f, 0.82f, 90f), style, sampled)
+        val name = "Site / North"
+        PresetStore(folder.root).save(name, design)
+        assertTrue(logoFile.delete())
+        val reopened = PresetStore(folder.root)
+        assertEquals(listOf(name), reopened.names())
+        val loaded = reopened.load(name)
+        assertEquals(design.style, loaded.style)
+        assertEquals(design.position, loaded.position)
+        assertTrue(sampled.sameAs(loaded.logo))
+
+        val source = folder.newFile("scene.jpg")
+        val bitmap = Bitmap.createBitmap(1080, 1080, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        val gallery = registerGallery()
+        val exporter = PhotoExporter(resolver, decoder, "MANUAL")
+        val text = details.copy(showCoordinates = true).stamp()
+        runBlocking { exporter.save(Uri.fromFile(source), text, null, loaded) }
+        val copy = BitmapFactory.decodeFile(gallery.output.path)
+        val bounds = StampLayout(text, "MANUAL", 1f, style, loaded.logo)
+            .bounds(RectF(0f, 0f, 1080f, 1080f), loaded.position)
+        var logoPixels = 0
+        for (x in 0 until copy.width step 3) for (y in 0 until copy.height step 3) {
+            val pixel = copy.getPixel(x, y)
+            if (Color.red(pixel) > 210 && Color.green(pixel) < 50 && Color.blue(pixel) > 210) {
+                assertTrue(bounds.contains(x.toFloat(), y.toFloat()))
+                assertTrue(x > bounds.centerX() && y < bounds.centerY())
+                logoPixels++
+            }
+        }
+        assertTrue(logoPixels > 20)
+        reopened.save(name, StampDesign())
+        assertNull(reopened.load(name).logo)
+        reopened.delete(name)
+        assertTrue(reopened.names().isEmpty())
+    }
+
+    @Test fun importedFontSurvivesPresetReloadWithoutTheOriginalUri() {
+        val bytes = requireNotNull(javaClass.getResourceAsStream("/fonts/Arvo-Regular.ttf")).use { it.readBytes() }
+        val font = ImportedFont.read(bytes.inputStream(), folder.root)
+        val store = PresetStore(folder.root)
+        store.save("Letterhead", StampDesign(customFont = font))
+        val loaded = requireNotNull(store.load("Letterhead").customFont)
+        assertArrayEquals(bytes, loaded.bytes)
+        assertThrows(IllegalArgumentException::class.java) {
+            ImportedFont.read("not a font".byteInputStream(), folder.root)
+        }
+    }
+
+    @Test fun rotatedStampsFitAndEmptyCornersDoNotGrabTouches() {
+        for (template in StampTemplate.entries) for (aspect in listOf(0.5f, 1f, 2f, 6f)) {
+            val layout = StampLayout(details.copy(showCoordinates = true).stamp(), "MANUAL", aspect,
+                StampStyle(template = template, textScale = 1.4f))
+            val photo = RectF(32f, 44f, 32f + 900f * aspect, 944f)
+            for (angle in listOf(-135f, -90f, 0f, 20f, 45f, 180f)) {
+                val placed = layout.placement(photo, StampPosition(1f, 0f, 1.6f, angle))
+                assertTrue(photo.contains(placed.bounds))
+                assertTrue(placed.contains(placed.bounds.centerX(), placed.bounds.centerY(), 0f))
+                if (angle == 45f) assertFalse(placed.contains(placed.bounds.left, placed.bounds.top, 0f))
+            }
+        }
+    }
+
+    @Test fun qrInExportedJpegScansToSelectedPointWithMapShown() {
+        val visible = details.copy(showCoordinates = true, note = "Mall Road", longitude = "-79.45")
+        val point = requireNotNull(visible.point)
+        val map = Bitmap.createBitmap(384, 384, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+        val text = visible.stamp(LocationMedia(point, map, point.qrCode()))
+        val source = folder.newFile("scene.jpg")
+        val bitmap = Bitmap.createBitmap(1440, 1920, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        val gallery = registerGallery()
+        val exporter = PhotoExporter(resolver, PhotoDecoder(resolver), "MANUAL")
+        runBlocking { exporter.save(Uri.fromFile(source), text, null) }
+        val result = BitmapFactory.decodeFile(gallery.output.path)
+        val pixels = IntArray(result.width * result.height)
+        result.getPixels(pixels, 0, result.width, 0, 0, result.width, result.height)
+        val scan = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(result.width, result.height, pixels)))
+        assertEquals("https://www.google.com/maps/search/?api=1&query=29.39%2C-79.45", QRCodeReader().decode(scan).text)
+        assertTrue(pixels.count { Color.green(it) > 240 && Color.blue(it) > 240 && Color.red(it) < 20 } > 5000)
     }
 
     @Test fun failedWriteRemovesPendingEntry() {
@@ -135,12 +321,17 @@ class PhotoPipelineTest {
         for (aspect in listOf(0.5f, 1f, 1.5f, 6f)) {
             val photo = RectF(40f, 35f, 40f + 600f * aspect, 635f)
             val layout = StampLayout(details.stamp(), "GALLERY / MANUAL DETAILS", aspect)
-            val card = layout.bounds(photo)
-            assertTrue(photo.contains(card))
-            assertTrue(card.height() > 0 && card.height() < photo.height() * 0.6f)
-            val output = layout.bounds(RectF(0f, 0f, photo.width() * 3, photo.height() * 3))
-            assertEquals((card.left - photo.left) * 3, output.left, 0.01f)
-            assertEquals((card.top - photo.top) * 3, output.top, 0.01f)
+            for (x in listOf(0f, 0.5f, 0.73f, 1f)) for (y in listOf(0f, 0.5f, 0.23f, 1f)) {
+                val position = StampPosition(x, y)
+                val card = layout.bounds(photo, position)
+                assertTrue(photo.contains(card))
+                assertTrue(card.height() > 0 && card.height() < photo.height() * 0.6f)
+                val output = layout.bounds(RectF(0f, 0f, photo.width() * 3, photo.height() * 3), position)
+                assertEquals((card.left - photo.left) * 3, output.left, 0.01f)
+                assertEquals((card.top - photo.top) * 3, output.top, 0.01f)
+                if (x == 0.5f) assertEquals(photo.centerX(), card.centerX(), 0.01f)
+                if (y == 0.5f) assertEquals(photo.centerY(), card.centerY(), 0.01f)
+            }
         }
     }
 

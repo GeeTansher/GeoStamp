@@ -27,6 +27,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.geostamp.R
+import app.geostamp.editor.EditorAction
+import app.geostamp.editor.EditorState
 import app.geostamp.editor.StampDetails
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -36,13 +38,15 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Composable
-fun EditorControls(details: StampDetails, onEdit: (StampDetails) -> Unit, modifier: Modifier = Modifier) {
+fun EditorControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLogo: () -> Unit, modifier: Modifier = Modifier) {
+    val details = state.details
+    val onEdit: (StampDetails) -> Unit = { onAction(EditorAction.Details(it)) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(R.string.details, R.string.date_time, R.string.location).forEachIndexed { index, label ->
+            listOf(R.string.details, R.string.date_time, R.string.location, R.string.style).forEachIndexed { index, label ->
                 Surface(
                     modifier = Modifier.weight(1f).selectable(
                         selected = tab == index,
@@ -93,7 +97,12 @@ fun EditorControls(details: StampDetails, onEdit: (StampDetails) -> Unit, modifi
                         )
                     }
                     1 -> DateTimeControls(details, onEdit)
-                    2 -> LocationControls(details, onEdit)
+                    2 -> {
+                        PlaceActions(state, onAction)
+                        LocationControls(details, onEdit)
+                        LocationExtras(state, onAction)
+                    }
+                    3 -> StyleControls(state, onAction, onPickLogo)
                 }
                 if (!details.validTime) {
                     Text(stringResource(R.string.invalid_time), color = colors.error)
@@ -106,7 +115,7 @@ fun EditorControls(details: StampDetails, onEdit: (StampDetails) -> Unit, modifi
 }
 
 @Composable
-private fun LocationControls(details: StampDetails, onEdit: (StampDetails) -> Unit) {
+internal fun LocationControls(details: StampDetails, onEdit: (StampDetails) -> Unit) {
     Row(
         Modifier.fillMaxWidth().toggleable(
             value = details.showCoordinates,

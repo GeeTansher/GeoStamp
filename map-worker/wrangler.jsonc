@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "geostamp-maps",
+  "main": "index.js",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "ratelimits": [
+    {
+      "name": "MAP_REQUESTS",
+      "namespace_id": "52101",
+      "simple": { "limit": 10, "period": 60 }
+    }
+  ]
+}

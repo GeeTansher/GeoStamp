@@ -19,3 +19,7 @@ misc.xml
 deploymentTargetDropDown.xml
 render.experimental.xml
 *.hprof
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
