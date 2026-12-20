@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.GeoStamp" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+    </style>
+    <color name="paper">#FAF8F2</color>
+</resources>

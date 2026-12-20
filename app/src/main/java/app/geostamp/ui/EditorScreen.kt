@@ -1,0 +1,194 @@
+package app.geostamp.ui
+
+import android.content.res.Configuration
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.tooling.preview.Preview as ComposePreview
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import app.geostamp.R
+import app.geostamp.editor.EditorState
+import app.geostamp.editor.SaveNotice
+import app.geostamp.editor.StampDetails
+import app.geostamp.photo.PhotoDecoder
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+@Composable
+fun EditorScreen(
+    state: EditorState,
+    decoder: PhotoDecoder,
+    onPick: () -> Unit,
+    onEdit: (StampDetails) -> Unit,
+    onSave: () -> Unit,
+    onDismissNotice: () -> Unit,
+) {
+    val snackbar = remember { SnackbarHostState() }
+    state.notice?.let {
+        val message = stringResource(
+            when (it) {
+                SaveNotice.GALLERY -> R.string.saved_gallery
+                SaveNotice.DOCUMENT -> R.string.saved_document
+                SaveNotice.TOO_LARGE -> R.string.too_large
+                SaveNotice.FAILED -> R.string.save_failed
+            },
+        )
+        LaunchedEffect(it) {
+            snackbar.showSnackbar(message)
+            onDismissNotice()
+        }
+    }
+    Surface(Modifier.fillMaxSize()) {
+        Box(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
+            if (state.photo == null) {
+                Welcome(onPick)
+            } else {
+                val preview = key(state.photo) { loadPreview(state.photo, decoder) }
+                Editor(state, preview, onPick, onEdit, onSave)
+            }
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        }
+    }
+}
+
+@Composable
+private fun Editor(
+    state: EditorState,
+    preview: Preview,
+    onPick: () -> Unit,
+    onEdit: (StampDetails) -> Unit,
+    onSave: () -> Unit,
+) {
+    Column(
+        Modifier.widthIn(max = 1100.dp).fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onPick, enabled = !state.saving) {
+                Text(stringResource(R.string.change_photo))
+            }
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = onSave,
+                enabled = preview is Preview.Ready && state.details.canSave && !state.saving,
+            ) {
+                Text(stringResource(if (state.saving) R.string.saving else R.string.save_copy))
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val photo: @Composable () -> Unit = {
+                Box(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when (preview) {
+                        is Preview.Ready -> PhotoPreview(preview.image, state.details.stamp())
+                        Preview.Error -> Text(stringResource(R.string.load_failed), Modifier.padding(24.dp))
+                        Preview.Loading -> Text(stringResource(R.string.loading))
+                    }
+                }
+            }
+            if (maxWidth >= 640.dp && maxWidth > maxHeight) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Box(Modifier.weight(1f)) { photo() }
+                    EditorControls(state.details, onEdit, Modifier.weight(1f))
+                }
+            } else {
+                val controlsHeight = (maxHeight * 0.55f).coerceAtMost(320.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.weight(1f)) { photo() }
+                    EditorControls(state.details, onEdit, Modifier.height(controlsHeight))
+                }
+            }
+        }
+    }
+}
+
+@ComposePreview(showSystemUi = true)
+@Composable
+private fun GeoStampHome() {
+    GeoStampTheme {
+        Surface(Modifier.fillMaxSize()) { Welcome {} }
+    }
+}
+
+@ComposePreview(name = "Compact", widthDp = 360, heightDp = 720)
+@ComposePreview(name = "Wide dark", widthDp = 800, heightDp = 360, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun EditorPreview() {
+    val resources = LocalResources.current
+    val photo = remember(resources) { resources.getDrawable(R.drawable.sample_hills, null).toBitmap(720, 840) }
+    val details = StampDetails(
+        dateTime = LocalDateTime.of(2026, 10, 18, 6, 42),
+        zone = ZoneId.of("Asia/Kolkata"),
+        title = stringResource(R.string.sample_place),
+        note = "Morning at the lake",
+    )
+    GeoStampTheme {
+        Surface {
+            Editor(EditorState(details = details), Preview.Ready(photo), {}, {}, {})
+        }
+    }
+}
+
+@Composable
+private fun Welcome(onPick: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Image(painterResource(R.drawable.ic_geostamp), null, Modifier.size(40.dp))
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+            }
+            Text(stringResource(R.string.tagline), style = MaterialTheme.typography.bodyLarge)
+            Surface(shape = RoundedCornerShape(24.dp)) {
+                Box(contentAlignment = Alignment.BottomStart) {
+                    Image(
+                        painterResource(R.drawable.sample_hills), null,
+                        Modifier.fillMaxWidth().aspectRatio(1.08f), contentScale = ContentScale.Crop,
+                    )
+                    Surface(
+                        Modifier.padding(16.dp).fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+                        color = Color(0xEE082E29), contentColor = Color.White,
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(stringResource(R.string.sample_preview_label), color = Color(0xFFE1FFAB), style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(R.string.sample_place), style = MaterialTheme.typography.titleLarge)
+                            Text(stringResource(R.string.sample_time), style = MaterialTheme.typography.bodyMedium)
+                            Text(stringResource(R.string.sample_coordinates), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+            Button(onClick = onPick, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(stringResource(R.string.choose_photo), style = MaterialTheme.typography.titleMedium)
+            }
+            Text(
+                stringResource(R.string.privacy), Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
