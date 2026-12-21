@@ -6,12 +6,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,15 +21,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview as ComposePreview
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -43,7 +37,6 @@ import app.geostamp.editor.EditorState
 import app.geostamp.editor.SaveNotice
 import app.geostamp.editor.StampDetails
 import app.geostamp.photo.PhotoDecoder
-import app.geostamp.stamp.StampDesign
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -51,7 +44,7 @@ import java.time.ZoneId
 fun EditorScreen(
     state: EditorState,
     decoder: PhotoDecoder,
-    onPick: () -> Unit,
+    onPick: (PhotoRequest) -> Unit,
     onAction: (EditorAction) -> Unit,
     onSave: () -> Unit,
     onDismissNotice: () -> Unit,
@@ -115,7 +108,7 @@ fun EditorScreen(
                 val preview = key(state.photo) { loadPreview(state.photo, decoder) }
                 var logoUri by rememberSaveable(state.photo) { mutableStateOf<Uri?>(null) }
                 val picker = rememberLauncherForActivityResult(PickVisualMedia()) { logoUri = it }
-                Editor(state, if (state.readingPhoto) Preview.Loading else preview, onPick, {
+                Editor(state, if (state.readingPhoto) Preview.Loading else preview, { onPick(PhotoRequest.MENU) }, {
                     picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                 }, onAction, onSave, thumbnail = { uri -> loadPreview(uri, decoder, thumbnail = true) })
                 logoUri?.let { uri ->
@@ -247,14 +240,6 @@ private fun Editor(
     }
 }
 
-@ComposePreview(showSystemUi = true)
-@Composable
-private fun GeoStampHome() {
-    GeoStampTheme {
-        Surface(Modifier.fillMaxSize()) { Welcome {} }
-    }
-}
-
 @ComposePreview(name = "Compact", widthDp = 360, heightDp = 720)
 @ComposePreview(name = "Wide dark", widthDp = 800, heightDp = 360, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
@@ -291,42 +276,3 @@ private fun sampleDetails() = StampDetails(
     latitude = "29.39",
     longitude = "79.45",
 )
-
-@Composable
-private fun Welcome(onPick: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Image(painterResource(R.drawable.ic_geostamp), null, Modifier.size(40.dp))
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-            }
-            Text(stringResource(R.string.tagline), style = MaterialTheme.typography.bodyLarge)
-            Surface(shape = RoundedCornerShape(24.dp)) {
-                Box(Modifier.fillMaxWidth().aspectRatio(1.08f), contentAlignment = Alignment.TopStart) {
-                    val resources = LocalResources.current
-                    val image = remember(resources) { resources.getDrawable(R.drawable.sample_hills, null).toBitmap(1080, 1000) }
-                    PhotoPreview(image, sampleDetails().stamp(), StampDesign(), {}, false)
-                    Surface(
-                        Modifier.padding(12.dp), shape = RoundedCornerShape(16.dp),
-                        color = Color(0xEE082E29), contentColor = Color.White,
-                    ) {
-                        Text(stringResource(R.string.sample_preview_label), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            color = Color(0xFFE1FFAB), style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-            Button(onClick = onPick, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                Text(stringResource(R.string.choose_photo), style = MaterialTheme.typography.titleMedium)
-            }
-            Text(
-                stringResource(R.string.privacy), Modifier.fillMaxWidth(),
-                textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
-}

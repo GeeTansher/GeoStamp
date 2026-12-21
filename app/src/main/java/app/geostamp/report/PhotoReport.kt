@@ -1,12 +1,14 @@
 package app.geostamp.report
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfDocument.PageInfo
 import android.net.Uri
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -21,9 +23,19 @@ import app.geostamp.photo.writeNewDocument
 import app.geostamp.stamp.geoStampLogo
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-data class ReportSpec(val before: Int, val after: Int, val title: String, val notes: String) {
+sealed interface PdfSpec
+
+enum class PhotoLayout(val perPage: Int) : PdfSpec {
+    ONE(1), TWO(2);
+
+    fun pageCount(photos: Int) = (photos + perPage - 1) / perPage
+}
+
+data class ReportSpec(val before: Int, val after: Int, val title: String, val notes: String) : PdfSpec {
     fun validFor(count: Int) = before in 0 until count && after in 0 until count && before != after &&
         title.length <= TITLE_LIMIT && notes.length <= NOTES_LIMIT
 
@@ -43,28 +55,33 @@ class PhotoReport(private val app: Context, private val decoder: PhotoDecoder) {
     private val muted = 0xFF48665F.toInt()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-    internal suspend fun save(target: Uri, spec: ReportSpec, before: ReportPhoto, after: ReportPhoto): Uri =
+    internal suspend fun save(target: Uri, spec: PdfSpec, photos: List<ReportPhoto>): Uri =
         withContext(Dispatchers.IO) {
-            require(target != before.uri && target != after.uri)
+            require(photos.none { it.uri == target })
             app.contentResolver.writeNewDocument(target) { output ->
-                if (before.uri == after.uri || !before.draft.details.canSave || !after.draft.details.canSave) {
+                if (photos.isEmpty() || photos.any { !it.draft.details.canSave } ||
+                    spec is ReportSpec && (photos.size != 2 || photos[0].uri == photos[1].uri)
+                ) {
                     throw InvalidReport()
                 }
-                write(output, spec, before, after)
+                write(output, spec, photos)
             }
         }
 
-    private fun write(output: OutputStream, spec: ReportSpec, before: ReportPhoto, after: ReportPhoto) {
+    private suspend fun write(output: OutputStream, spec: PdfSpec, photos: List<ReportPhoto>) {
+        val context = currentCoroutineContext()
         val pdf = PdfDocument()
         try {
-            drawPages(spec, before, after) { number, draw ->
-                val page = pdf.startPage(PdfDocument.PageInfo.Builder(595, 842, number).create())
+            drawPages(spec, photos) { info, draw ->
+                context.ensureActive()
+                val page = pdf.startPage(info)
                 try {
                     draw(page.canvas)
                 } finally {
                     pdf.finishPage(page)
                 }
             }
+            context.ensureActive()
             pdf.writeTo(output)
         } finally {
             pdf.close()
@@ -72,16 +89,56 @@ class PhotoReport(private val app: Context, private val decoder: PhotoDecoder) {
     }
 
     internal fun drawPages(
+        spec: PdfSpec,
+        photos: List<ReportPhoto>,
+        page: (PageInfo, (Canvas) -> Unit) -> Unit,
+    ) {
+        when (spec) {
+            is PhotoLayout -> drawPhotos(spec, photos, page)
+            is ReportSpec -> drawComparison(spec, photos[0], photos[1], page)
+        }
+    }
+
+    private fun drawPhotos(
+        layout: PhotoLayout,
+        photos: List<ReportPhoto>,
+        page: (PageInfo, (Canvas) -> Unit) -> Unit,
+    ) {
+        for (start in photos.indices step layout.perPage) {
+            val pair = layout == PhotoLayout.TWO && start + 1 < photos.size
+            withStampedPhoto(photos[start]) { first ->
+                // Portrait pairs sit side by side; landscape pairs stack. A lone photo gets the whole page.
+                val wide = if (pair) first.width < first.height else first.width > first.height
+                val width = if (wide) 842 else 595
+                val height = if (wide) 595 else 842
+                val info = PageInfo.Builder(width, height, start / layout.perPage + 1).create()
+                page(info) { canvas ->
+                    canvas.drawColor(Color.WHITE)
+                    val area = RectF(18f, 18f, width - 18f, height - 18f)
+                    if (pair) {
+                        if (wide) area.right = width / 2f - 6f else area.bottom = height / 2f - 6f
+                    }
+                    drawFitted(canvas, first, area)
+                    if (pair) {
+                        if (wide) area.offset(area.width() + 12f, 0f) else area.offset(0f, area.height() + 12f)
+                        withStampedPhoto(photos[start + 1]) { drawFitted(canvas, it, area) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun drawComparison(
         spec: ReportSpec,
         before: ReportPhoto,
         after: ReportPhoto,
-        page: (Int, (Canvas) -> Unit) -> Unit,
+        page: (PageInfo, (Canvas) -> Unit) -> Unit,
     ) {
         val notes = spec.notes.trim().takeIf { it.isNotEmpty() }?.let { layout(it, 539, 12f) }
         var line = 0
         var number = 1
         do {
-            page(number) { canvas ->
+            page(PageInfo.Builder(595, 842, number).create()) { canvas ->
                 header(canvas, before.draft, spec.title, number)
                 if (number == 1) {
                     card(canvas, before, R.string.before_label, 142f)
@@ -110,23 +167,32 @@ class PhotoReport(private val app: Context, private val decoder: PhotoDecoder) {
         layout(app.getString(R.string.report_page, page), 539, 10f, muted).at(canvas, 28f, 811f)
     }
 
-    private fun card(canvas: Canvas, photo: ReportPhoto, label: Int, top: Float) {
-        val draft = photo.draft
-        val stamp = draft.stamp()
-        val box = RectF(28f, top, 567f, top + 212f)
-        canvas.drawRoundRect(box, 12f, 12f, paint.apply { color = 0xFFF0F5F1.toInt() })
+    private inline fun withStampedPhoto(photo: ReportPhoto, draw: (Bitmap) -> Unit) {
         // Embed only the cropped, stamped pixels, not a clipped copy of the original.
+        val draft = photo.draft
         val image = decoder.report(photo.uri, draft.crop)
         try {
-            image.drawStamp(stamp, draft.design, logo)
-            val scale = minOf(265f / image.width, 188f / image.height)
-            val w = image.width * scale / 2
-            val h = image.height * scale / 2
-            val area = RectF(172.5f - w, box.centerY() - h, 172.5f + w, box.centerY() + h)
-            canvas.drawBitmap(image, null, area, paint)
+            image.drawStamp(draft.stamp(), draft.design, logo)
+            draw(image)
         } finally {
             image.recycle()
         }
+    }
+
+    private fun drawFitted(canvas: Canvas, image: Bitmap, area: RectF) {
+        val scale = minOf(area.width() / image.width, area.height() / image.height)
+        val w = image.width * scale / 2
+        val h = image.height * scale / 2
+        val x = area.centerX()
+        val y = area.centerY()
+        canvas.drawBitmap(image, null, RectF(x - w, y - h, x + w, y + h), paint)
+    }
+
+    private fun card(canvas: Canvas, photo: ReportPhoto, label: Int, top: Float) {
+        val stamp = photo.draft.stamp()
+        val box = RectF(28f, top, 567f, top + 212f)
+        canvas.drawRoundRect(box, 12f, 12f, paint.apply { color = 0xFFF0F5F1.toInt() })
+        withStampedPhoto(photo) { drawFitted(canvas, it, RectF(40f, top + 12f, 305f, box.bottom - 12f)) }
         var y = top + 14f
         fun caption(value: String, size: Float, color: Int, bold: Boolean, lines: Int) {
             if (value.isEmpty()) return

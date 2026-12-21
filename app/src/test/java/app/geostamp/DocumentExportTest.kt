@@ -18,6 +18,7 @@ import app.geostamp.photo.PhotoCrop
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.report.InvalidReport
+import app.geostamp.report.PhotoLayout
 import app.geostamp.report.PhotoReport
 import app.geostamp.report.ReportPhoto
 import app.geostamp.report.ReportSpec
@@ -92,7 +93,66 @@ class DocumentExportTest {
         val before = ReportPhoto(source("first.jpg", Color.RED), Draft(details.copy(showCoordinates = true, latitude = "100")))
         val after = ReportPhoto(source("second.jpg", Color.BLUE), Draft(details))
         assertThrows(InvalidReport::class.java) {
-            runBlocking { PhotoReport(app, decoder).save(target, ReportSpec(0, 1, "", ""), before, after) }
+            runBlocking { PhotoReport(app, decoder).save(target, ReportSpec(0, 1, "", ""), listOf(before, after)) }
+        }
+        assertTrue(files.created.isEmpty())
+    }
+
+    private fun photoPages(layout: PhotoLayout, photos: List<ReportPhoto>): List<Bitmap> {
+        val pages = mutableListOf<Bitmap>()
+        PhotoReport(app, decoder).drawPages(layout, photos) { info, draw ->
+            assertEquals(pages.size + 1, info.pageNumber)
+            pages += createBitmap(info.pageWidth, info.pageHeight).also { draw(Canvas(it)) }
+        }
+        assertEquals(layout.pageCount(photos.size), pages.size)
+        return pages
+    }
+
+    @Test fun onePerPagePreservesOrderUprightCropAndStampWithoutStretching() {
+        val logo = createBitmap(64, 64).apply { eraseColor(Color.MAGENTA) }
+        val first = ReportPhoto(source("wide.jpg", Color.RED), Draft(details))
+        val second = ReportPhoto(source("tall.jpg", Color.GREEN),
+            Draft(details, StampDesign(logo = logo), crop = PhotoCrop(0.75f, 0f, 1f, 1f)))
+        val pages = photoPages(PhotoLayout.ONE, listOf(first, second))
+        assertEquals(2, pages.size)
+        val wide = pages.first()
+        val tall = pages.last()
+        assertTrue(wide.width > wide.height && tall.width < tall.height)
+        assertEquals(Color.WHITE, wide.getPixel(wide.width / 2, 40))
+        assertTrue(Color.red(wide.getPixel(620, 250)) > 240)
+        assertEquals(Color.WHITE, tall.getPixel(50, tall.height / 2))
+        assertTrue(Color.red(tall.getPixel(150, 250)) < 10)
+        assertTrue(Color.green(tall.getPixel(150, 250)) > 240)
+        assertTrue((600 until tall.height).any { y -> (300 until tall.width).any { x -> tall.getPixel(x, y) == Color.MAGENTA } })
+    }
+
+    @Test fun twoPerPageStacksWidePhotosPairsPortraitsAndUsesTheWholeLastPage() {
+        val tall = Draft(details, crop = PhotoCrop(0.75f, 0f, 1f, 1f))
+        val photos = listOf(
+            ReportPhoto(source("1.jpg", Color.RED), Draft(details)),
+            ReportPhoto(source("2.jpg", Color.GREEN), Draft(details)),
+            ReportPhoto(source("3.jpg", Color.BLUE), tall),
+            ReportPhoto(source("4.jpg", Color.MAGENTA), tall),
+            ReportPhoto(source("5.jpg", Color.CYAN), Draft(details, crop = PhotoCrop(0.5f, 0f, 1f, 1f))),
+        )
+        val pages = photoPages(PhotoLayout.TWO, photos)
+        assertEquals(3, pages.size)
+        val (stacked, sideBySide, single) = pages
+        assertTrue(Color.green(stacked.getPixel(430, 180)) < 10 && Color.red(stacked.getPixel(430, 180)) > 240)
+        assertTrue(Color.green(stacked.getPixel(430, 610)) > 240 && Color.red(stacked.getPixel(430, 610)) < 10)
+        assertTrue(Color.blue(sideBySide.getPixel(190, 245)) > 240 && Color.red(sideBySide.getPixel(190, 245)) < 10)
+        assertTrue(Color.green(sideBySide.getPixel(630, 245)) < 10 && Color.red(sideBySide.getPixel(630, 245)) > 240)
+        assertTrue(Color.red(single.getPixel(280, 270)) < 10 && Color.red(single.getPixel(280, 550)) < 10)
+    }
+
+    @Test fun invalidPhotoInTheMiddlePreventsAPartialPdf() {
+        val target = files.newPdf()
+        val photos = (1..3).map { i ->
+            val stamp = if (i == 2) details.copy(showCoordinates = true, longitude = "181") else details
+            ReportPhoto(source("$i.jpg", Color.BLUE), Draft(stamp))
+        }
+        assertThrows(InvalidReport::class.java) {
+            runBlocking { PhotoReport(app, decoder).save(target, PhotoLayout.TWO, photos) }
         }
         assertTrue(files.created.isEmpty())
     }
@@ -106,7 +166,7 @@ class DocumentExportTest {
         val spec = ReportSpec(1, 0, "Site inspection", (1..28).joinToString("\n") { "Inspection $it" })
         val report = PhotoReport(app, decoder)
         val pages = mutableListOf<Bitmap>()
-        report.drawPages(spec, before, after) { _, draw ->
+        report.drawPages(spec, listOf(before, after)) { _, draw ->
             pages += createBitmap(595, 842).also { draw(Canvas(it)) }
         }
         assertEquals(2, pages.size)
@@ -125,7 +185,7 @@ class DocumentExportTest {
         val report = PhotoReport(app, decoder)
         fun render(draft: Draft): Bitmap {
             val page = createBitmap(595, 842)
-            report.drawPages(ReportSpec(0, 1, "", ""), ReportPhoto(before, draft), after) { _, draw -> draw(Canvas(page)) }
+            report.drawPages(ReportSpec(0, 1, "", ""), listOf(ReportPhoto(before, draft), after)) { _, draw -> draw(Canvas(page)) }
             return page
         }
         val hidden = StampDesign(style = StampStyle(showBadge = false))

@@ -1,11 +1,11 @@
 <resources>
     <string name="app_name">GeoStamp</string>
-    <string name="tagline">Add a place, a time and a note to your photo.</string>
-    <string name="choose_photo">Choose photos</string>
+    <string name="tagline">Add location and time to your photos.</string>
     <string name="photo_source">Choose a source</string>
     <string name="change_photo">Change photo</string>
-    <string name="privacy">Only the photos you choose. Originals stay untouched.</string>
+    <string name="privacy">Your original photos stay untouched.</string>
     <string name="batch_photos">Select multiple photos</string>
+    <string name="batch_hint">Edit in bulk or save as PDF</string>
     <string name="batch_premium">Editing multiple photos requires Premium. You can still edit one photo at a time.</string>
     <string name="change_batch">New photos</string>
     <string name="export">Export</string>
@@ -37,6 +37,14 @@
     <string name="report_kind">Photo report</string>
     <string name="report_heading">Before &amp; after</string>
     <string name="report_option">Before &amp; after PDF</string>
+    <string name="all_photos_pdf">All photos PDF</string>
+    <string name="all_photos_hint">Photos follow the thumbnail order. Each keeps its stamp and crop.</string>
+    <string name="pdf_one">1 photo per page</string>
+    <string name="pdf_two">2 photos per page</string>
+    <plurals name="pdf_pages">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
     <string name="report_page">Page %1$d</string>
     <string name="before_label">Before</string>
     <string name="after_label">After</string>
@@ -46,8 +54,8 @@
     <string name="report_swap">Swap photos</string>
     <string name="report_save">Save PDF</string>
     <string name="report_saved">PDF saved</string>
-    <string name="report_invalid">Check the date, time and coordinates on both photos before saving the PDF.</string>
-    <string name="report_failed">Couldn’t create the PDF. Check both photos and the save location.</string>
+    <string name="report_invalid">Check the date, time and coordinates on the selected photos before saving the PDF.</string>
+    <string name="report_failed">Couldn’t create the PDF. Check the selected photos and the save location.</string>
     <string name="batch_count">%1$d / %2$d</string>
     <string name="batch_photo">Photo %1$d of %2$d</string>
     <string name="apply_to_all">Apply to all</string>
@@ -95,7 +103,6 @@
     <string name="longitude">Longitude</string>
     <string name="coordinate_error">Enter a number from -%1$d to %1$d.</string>
     <string name="check_coordinates">Check latitude and longitude in Location.</string>
-    <string name="sample_preview_label">SAMPLE PREVIEW</string>
     <string name="photo_preview_description">Photo preview</string>
     <string name="position_hint">Align</string>
     <string name="hide_tools">Hide tools</string>

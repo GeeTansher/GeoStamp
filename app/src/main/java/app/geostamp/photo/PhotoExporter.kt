@@ -98,11 +98,11 @@ internal fun Bitmap.drawStamp(stamp: StampText, design: StampDesign, defaultLogo
 }
 
 // Only for newly created Storage Access Framework documents, never for a picked original.
-internal suspend fun ContentResolver.writeNewDocument(target: Uri, write: (OutputStream) -> Unit): Uri {
+internal suspend fun ContentResolver.writeNewDocument(target: Uri, write: suspend (OutputStream) -> Unit): Uri {
     var finished = false
     try {
         val output = openOutputStream(target) ?: throw IOException("No output stream")
-        output.use(write)
+        output.use { write(it) }
         currentCoroutineContext().ensureActive()
         finished = true
         return target

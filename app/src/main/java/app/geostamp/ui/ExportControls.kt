@@ -55,7 +55,7 @@ internal fun ExportButton(
     }
     if (count == 0) return
     val result = state.batchResult
-    var report by rememberSaveable { mutableStateOf(false) }
+    var report by rememberSaveable { mutableStateOf<ReportMode?>(null) }
     var results by rememberSaveable(result) { mutableStateOf(result != null) }
     var retrying by rememberSaveable { mutableStateOf(false) }
     val folder = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -85,7 +85,10 @@ internal fun ExportButton(
                     FilledTonalButton(
                         onClick = { menu = false; onSave() }, enabled = canSavePhoto, modifier = Modifier.fillMaxWidth(),
                     ) { Text(stringResource(R.string.save_this, state.batch.indexOf(state.photo) + 1)) }
-                    OutlinedButton(onClick = { menu = false; report = true }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { menu = false; report = ReportMode.ALL }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.all_photos_pdf))
+                    }
+                    OutlinedButton(onClick = { menu = false; report = ReportMode.COMPARISON }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.report_option))
                     }
                     if (result != null) {
@@ -98,8 +101,8 @@ internal fun ExportButton(
             confirmButton = { TextButton(onClick = { menu = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
-    ReportDialog(report, state.batch, thumbnail, onDismiss = { report = false }) { spec, document ->
-        report = false
+    ReportDialog(report, state.batch, thumbnail, onDismiss = { report = null }) { spec, document ->
+        report = null
         onAction(EditorAction.SaveReport(spec, document))
     }
     state.progress?.let { progress ->

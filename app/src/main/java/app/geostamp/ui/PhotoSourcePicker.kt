@@ -27,12 +27,14 @@ import app.geostamp.R
 import app.geostamp.location.hasPermission
 import java.io.File
 
+enum class PhotoRequest { MENU, GALLERY, CAMERA, BATCH }
+
 @Composable
 fun PhotoSourcePicker(
     onGallery: () -> Unit,
     onBatch: () -> Unit,
     onCapture: (Uri, Long) -> Unit,
-    content: @Composable (() -> Unit) -> Unit,
+    content: @Composable ((PhotoRequest) -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
     var choosing by rememberSaveable { mutableStateOf(false) }
@@ -50,7 +52,19 @@ fun PhotoSourcePicker(
         }
         return
     }
-    content { choosing = true }
+    fun pick(request: PhotoRequest) {
+        choosing = request == PhotoRequest.MENU
+        when (request) {
+            PhotoRequest.MENU -> return
+            PhotoRequest.GALLERY -> onGallery()
+            PhotoRequest.BATCH -> onBatch()
+            PhotoRequest.CAMERA -> {
+                if (context.hasPermission(Manifest.permission.CAMERA)) camera = true
+                else permission.launch(Manifest.permission.CAMERA)
+            }
+        }
+    }
+    content(::pick)
     if (choosing) {
         AlertDialog(
             onDismissRequest = { choosing = false },
@@ -58,18 +72,13 @@ fun PhotoSourcePicker(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (denied) Text(stringResource(R.string.camera_denied), color = MaterialTheme.colorScheme.error)
-                    Button(
-                        onClick = {
-                            choosing = false
-                            if (context.hasPermission(Manifest.permission.CAMERA)) camera = true
-                            else permission.launch(Manifest.permission.CAMERA)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.take_photo)) }
-                    OutlinedButton(onClick = { choosing = false; onGallery() }, modifier = Modifier.fillMaxWidth()) {
+                    Button(onClick = { pick(PhotoRequest.CAMERA) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.take_photo))
+                    }
+                    OutlinedButton(onClick = { pick(PhotoRequest.GALLERY) }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.gallery))
                     }
-                    FilledTonalButton(onClick = { choosing = false; onBatch() }, modifier = Modifier.fillMaxWidth()) {
+                    FilledTonalButton(onClick = { pick(PhotoRequest.BATCH) }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.batch_photos))
                     }
                 }

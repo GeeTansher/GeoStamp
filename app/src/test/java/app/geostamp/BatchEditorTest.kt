@@ -17,6 +17,7 @@ import app.geostamp.photo.PhotoCrop
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.photo.photoDetails
+import app.geostamp.report.PhotoLayout
 import app.geostamp.report.PhotoReport
 import app.geostamp.report.ReportSpec
 import app.geostamp.stamp.*
@@ -243,8 +244,14 @@ class BatchEditorTest {
         }
         editor.action(EditorAction.SaveReport(pair, photos.first()))
         assertEquals(SaveNotice.REPORT_INVALID, state.notice)
+        editor.dismissNotice()
+        editor.action(EditorAction.SaveReport(PhotoLayout.ONE, photos.last()))
+        assertEquals(SaveNotice.REPORT_INVALID, state.notice)
         batchGranted = false
         editor.action(EditorAction.SaveReport(pair, target))
+        assertEquals(SaveNotice.BATCH_PREMIUM, state.notice)
+        editor.dismissNotice()
+        editor.action(EditorAction.SaveReport(PhotoLayout.TWO, target))
         assertEquals(SaveNotice.BATCH_PREMIUM, state.notice)
         editor.dismissNotice()
         editor.action(EditorAction.SaveBatch())

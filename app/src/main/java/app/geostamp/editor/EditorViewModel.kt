@@ -15,6 +15,8 @@ import java.io.File
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.photo.PhotoTooLarge
 import app.geostamp.report.InvalidReport
+import app.geostamp.report.PdfSpec
+import app.geostamp.report.PhotoLayout
 import app.geostamp.report.PhotoReport
 import app.geostamp.report.ReportPhoto
 import app.geostamp.report.ReportSpec
@@ -60,7 +62,7 @@ data class EditorState(
 sealed interface EditorAction {
     data class SaveBatch(val folder: Uri? = null, val retry: Boolean = false) : EditorAction
     data object StopBatch : EditorAction
-    data class SaveReport(val spec: ReportSpec, val document: Uri) : EditorAction
+    data class SaveReport(val spec: PdfSpec, val document: Uri) : EditorAction
     data class ShowPhoto(val uri: Uri) : EditorAction
     data class ApplyToAll(val enabled: Boolean) : EditorAction
     data object CopyStyleToAll : EditorAction
@@ -387,14 +389,17 @@ class EditorViewModel(
     private fun saveReport(request: EditorAction.SaveReport) {
         val batch = batchDrafts ?: return
         if (state.value.loadingMap) return
-        val spec = request.spec
-        if (!spec.validFor(batch.photos.size) || request.document in batch.photos) return notice(SaveNotice.REPORT_INVALID)
-        saveCopy(SaveNotice.REPORT) {
-            suspend fun photo(index: Int): ReportPhoto {
-                val uri = batch.photos[index]
-                return ReportPhoto(uri, batch.resolve(uri))
+        if (request.document in batch.photos) return notice(SaveNotice.REPORT_INVALID)
+        val selected = when (val spec = request.spec) {
+            is PhotoLayout -> batch.photos
+            is ReportSpec -> {
+                if (!spec.validFor(batch.photos.size)) return notice(SaveNotice.REPORT_INVALID)
+                listOf(batch.photos[spec.before], batch.photos[spec.after])
             }
-            reports.save(request.document, spec, photo(spec.before), photo(spec.after))
+        }
+        saveCopy(SaveNotice.REPORT) {
+            val photos = selected.map { uri -> ReportPhoto(uri, batch.resolve(uri)) }
+            reports.save(request.document, request.spec, photos)
         }
     }
 

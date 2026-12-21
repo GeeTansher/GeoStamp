@@ -14,57 +14,99 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.geostamp.R
+import app.geostamp.report.PdfSpec
+import app.geostamp.report.PhotoLayout
 import app.geostamp.report.ReportSpec
+
+internal enum class ReportMode { ALL, COMPARISON }
 
 @Composable
 internal fun ReportDialog(
-    visible: Boolean,
+    mode: ReportMode?,
     photos: List<Uri>,
     thumbnail: @Composable (Uri) -> Preview,
     onDismiss: () -> Unit,
-    onSave: (ReportSpec, Uri) -> Unit,
+    onSave: (PdfSpec, Uri) -> Unit,
 ) {
+    var layout by rememberSaveable(photos) { mutableStateOf(PhotoLayout.ONE) }
     var before by rememberSaveable(photos) { mutableIntStateOf(0) }
     var after by rememberSaveable(photos) { mutableIntStateOf(1) }
     var title by rememberSaveable(photos) { mutableStateOf("") }
     var notes by rememberSaveable(photos) { mutableStateOf("") }
-    if (!visible) return
+    if (mode == null) return
+    val allPhotos = mode == ReportMode.ALL
     val picker = rememberLauncherForActivityResult(CreateDocument("application/pdf")) { document ->
-        if (document != null) onSave(ReportSpec(before, after, title, notes), document)
+        if (document != null) onSave(if (allPhotos) layout else ReportSpec(before, after, title, notes), document)
     }
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(24.dp)) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.report_option), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(if (allPhotos) R.string.all_photos_pdf else R.string.report_option),
+                    style = MaterialTheme.typography.titleLarge)
                 Column(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    ReportPair(photos, thumbnail, before, after) { first, second ->
-                        before = first
-                        after = second
+                    if (allPhotos) {
+                        LayoutOptions(photos.size, layout) { layout = it }
+                    } else {
+                        ReportPair(photos, thumbnail, before, after) { first, second ->
+                            before = first
+                            after = second
+                        }
+                        OutlinedTextField(
+                            value = title, onValueChange = { if (it.length <= ReportSpec.TITLE_LIMIT) title = it },
+                            modifier = Modifier.fillMaxWidth(), singleLine = true,
+                            label = { Text(stringResource(R.string.report_title)) },
+                        )
+                        OutlinedTextField(
+                            value = notes, onValueChange = { if (it.length <= ReportSpec.NOTES_LIMIT) notes = it },
+                            modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 5,
+                            label = { Text(stringResource(R.string.job_notes)) },
+                            supportingText = { Text("${notes.length} / ${ReportSpec.NOTES_LIMIT}") },
+                        )
                     }
-                    OutlinedTextField(
-                        value = title, onValueChange = { if (it.length <= ReportSpec.TITLE_LIMIT) title = it },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true,
-                        label = { Text(stringResource(R.string.report_title)) },
-                    )
-                    OutlinedTextField(
-                        value = notes, onValueChange = { if (it.length <= ReportSpec.NOTES_LIMIT) notes = it },
-                        modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 5,
-                        label = { Text(stringResource(R.string.job_notes)) },
-                        supportingText = { Text("${notes.length} / ${ReportSpec.NOTES_LIMIT}") },
-                    )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-                    Button(onClick = { picker.launch("GeoStamp_Report_${System.currentTimeMillis()}.pdf") }) {
+                    Button(onClick = {
+                        val prefix = if (allPhotos) "GeoStamp_Photos" else "GeoStamp_Report"
+                        picker.launch("${prefix}_${System.currentTimeMillis()}.pdf")
+                    }) {
                         Text(stringResource(R.string.report_save))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LayoutOptions(count: Int, layout: PhotoLayout, onSelect: (PhotoLayout) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Text(stringResource(R.string.all_photos_hint), style = MaterialTheme.typography.bodyMedium)
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (option in PhotoLayout.entries) {
+            val selected = layout == option
+            val pages = option.pageCount(count)
+            Surface(
+                modifier = Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton) { onSelect(option) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) colors.primaryContainer else colors.surfaceVariant,
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RadioButton(selected, onClick = null)
+                    Column {
+                        Text(stringResource(if (option == PhotoLayout.ONE) R.string.pdf_one else R.string.pdf_two),
+                            style = MaterialTheme.typography.titleMedium)
+                        Text(pluralStringResource(R.plurals.pdf_pages, pages, pages), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
