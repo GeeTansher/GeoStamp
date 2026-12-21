@@ -22,6 +22,7 @@ import app.geostamp.location.StaticMaps
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.photo.photoDetails
+import app.geostamp.report.PhotoReport
 import app.geostamp.stamp.ImportedFont
 import app.geostamp.stamp.PresetStore
 import app.geostamp.stamp.geoStampLogo
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
                     createSavedStateHandle(), exporter, PresetStore(app.filesDir),
                     PlacesDatabase.get(app).places(), StaticMaps.worker(app.cacheDir, BuildConfig.MAP_ORIGIN),
                     access = FeatureAccess { BuildConfig.DEBUG },
+                    reports = PhotoReport(app, decoder),
                     readPhotoDetails = app.contentResolver::photoDetails,
                 ) { uri ->
                     requireNotNull(app.contentResolver.openInputStream(uri)).use { ImportedFont.read(it, app.cacheDir) }

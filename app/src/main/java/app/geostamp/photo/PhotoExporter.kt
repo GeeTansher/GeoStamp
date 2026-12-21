@@ -8,11 +8,13 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import app.geostamp.editor.StampText
 import app.geostamp.stamp.StampLayout
 import app.geostamp.stamp.StampDesign
 import java.io.IOException
+import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -29,24 +31,30 @@ class PhotoExporter(
         document: Uri?,
         design: StampDesign = StampDesign(),
         crop: PhotoCrop = PhotoCrop.Full,
+        folder: Uri? = null,
     ) = withContext(Dispatchers.IO) {
         require(document != source)
         val bitmap = decoder.original(source, crop)
         try {
             currentCoroutineContext().ensureActive()
-            val width = bitmap.width.toFloat()
-            val height = bitmap.height.toFloat()
-            StampLayout(stamp, defaultLogo, width / height, design.style, design.logo, design.customFont)
-                .draw(Canvas(bitmap), RectF(0f, 0f, width, height), design.position)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            bitmap.drawStamp(stamp, design, defaultLogo)
+            currentCoroutineContext().ensureActive()
+            if (folder == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 publish(bitmap)
             } else {
-                write(bitmap, requireNotNull(document))
-                document
+                val target = document ?: createIn(requireNotNull(folder))
+                require(target != source)
+                resolver.writeNewDocument(target) { bitmap.writeJpeg(it) }
             }
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private fun createIn(folder: Uri): Uri {
+        val directory = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
+        return DocumentsContract.createDocument(resolver, directory, "image/jpeg", filename())
+            ?: throw IOException("Could not create JPEG in selected folder")
     }
 
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
@@ -61,7 +69,8 @@ class PhotoExporter(
             ?: throw IOException("Could not create gallery entry")
         var published = false
         try {
-            write(bitmap, target)
+            val output = resolver.openOutputStream(target) ?: throw IOException("No output stream")
+            output.use { bitmap.writeJpeg(it) }
             currentCoroutineContext().ensureActive()
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
@@ -73,14 +82,31 @@ class PhotoExporter(
         }
     }
 
-    private fun write(bitmap: Bitmap, target: Uri) {
-        val output = resolver.openOutputStream(target) ?: throw IOException("No output stream")
-        output.use {
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw IOException("JPEG failed")
-        }
+    private fun Bitmap.writeJpeg(output: OutputStream) {
+        if (!compress(Bitmap.CompressFormat.JPEG, 95, output)) throw IOException("JPEG failed")
     }
 
     companion object {
         fun filename() = "GeoStamp_${System.currentTimeMillis()}.jpg"
+    }
+}
+
+internal fun Bitmap.drawStamp(stamp: StampText, design: StampDesign, defaultLogo: Bitmap) {
+    val area = RectF(0f, 0f, width.toFloat(), height.toFloat())
+    StampLayout(stamp, defaultLogo, area.width() / area.height(), design.style, design.logo, design.customFont)
+        .draw(Canvas(this), area, design.position)
+}
+
+// Only for newly created Storage Access Framework documents, never for a picked original.
+internal suspend fun ContentResolver.writeNewDocument(target: Uri, write: (OutputStream) -> Unit): Uri {
+    var finished = false
+    try {
+        val output = openOutputStream(target) ?: throw IOException("No output stream")
+        output.use(write)
+        currentCoroutineContext().ensureActive()
+        finished = true
+        return target
+    } finally {
+        if (!finished) runCatching { DocumentsContract.deleteDocument(this, target) }
     }
 }

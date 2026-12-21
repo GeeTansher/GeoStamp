@@ -14,6 +14,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,34 +42,8 @@ internal fun BatchBar(state: EditorState, onAction: (EditorAction) -> Unit, thum
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.batch_count, current + 1, photos.size),
             style = MaterialTheme.typography.labelLarge, color = colors.primary)
-        key(photos) {
-            LazyRow(
-                modifier = Modifier.weight(1f).selectableGroup(),
-                state = rememberLazyListState(initialFirstVisibleItemIndex = current),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                itemsIndexed(photos, key = { _, uri -> uri }) { index, uri ->
-                    val selected = current == index
-                    val label = stringResource(R.string.batch_photo, index + 1, photos.size)
-                    Box(
-                        Modifier.size(52.dp).clip(shape).background(colors.surfaceVariant)
-                            .border(if (selected) 3.dp else 1.dp, if (selected) colors.primary else colors.outline, shape)
-                            .semantics { contentDescription = label }
-                            .selectable(selected, enabled = state.canSwitchPhoto, role = Role.RadioButton) {
-                                focus.clearFocus()
-                                onAction(EditorAction.ShowPhoto(uri))
-                            }.padding(if (selected) 5.dp else 1.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        when (val image = thumbnail(uri)) {
-                            is Preview.Ready -> Image(image.image.asImageBitmap(), null,
-                                Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
-                            Preview.Loading -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Preview.Error -> Text((index + 1).toString(), color = colors.error)
-                        }
-                    }
-                }
-            }
+        PhotoStrip(photos, current, thumbnail, Modifier.weight(1f), state.canSwitchPhoto) { index ->
+            onAction(EditorAction.ShowPhoto(photos[index]))
         }
         Row(
             Modifier.heightIn(min = 52.dp).clip(shape)
@@ -85,6 +60,51 @@ internal fun BatchBar(state: EditorState, onAction: (EditorAction) -> Unit, thum
                 Text(stringResource(R.string.apply_to_all), style = MaterialTheme.typography.labelLarge)
                 val source = photos.indexOf(state.batchSource ?: state.photo) + 1
                 Text(stringResource(R.string.from_photo, source), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PhotoStrip(
+    photos: List<Uri>,
+    current: Int,
+    thumbnail: @Composable (Uri) -> Preview,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onSelect: (Int) -> Unit,
+) {
+    val focus = LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    key(photos) {
+        val scroll = rememberLazyListState(initialFirstVisibleItemIndex = current)
+        LaunchedEffect(current) {
+            if (scroll.layoutInfo.visibleItemsInfo.none { it.index == current }) scroll.scrollToItem(current)
+        }
+        LazyRow(
+            modifier = modifier.selectableGroup(), state = scroll, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(photos, key = { _, uri -> uri }) { index, uri ->
+                val selected = current == index
+                val label = stringResource(R.string.batch_photo, index + 1, photos.size)
+                Box(
+                    Modifier.size(52.dp).clip(shape).background(colors.surfaceVariant)
+                        .border(if (selected) 3.dp else 1.dp, if (selected) colors.primary else colors.outline, shape)
+                        .semantics { contentDescription = label }
+                        .selectable(selected, enabled = enabled, role = Role.RadioButton) {
+                            focus.clearFocus()
+                            onSelect(index)
+                        }.padding(if (selected) 5.dp else 1.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when (val image = thumbnail(uri)) {
+                        is Preview.Ready -> Image(image.image.asImageBitmap(), null,
+                            Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                        Preview.Loading -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Preview.Error -> Text((index + 1).toString(), color = colors.error)
+                    }
+                }
             }
         }
     }

@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -56,11 +57,15 @@ fun EditorScreen(
     onDismissNotice: () -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
-    state.notice?.let {
+    val context = LocalContext.current
+    state.notice?.let { notice ->
         val message = stringResource(
-            when (it) {
+            when (notice) {
                 SaveNotice.GALLERY -> R.string.saved_gallery
                 SaveNotice.DOCUMENT -> R.string.saved_document
+                SaveNotice.REPORT -> R.string.report_saved
+                SaveNotice.REPORT_INVALID -> R.string.report_invalid
+                SaveNotice.REPORT_FAILED -> R.string.report_failed
                 SaveNotice.TOO_LARGE -> R.string.too_large
                 SaveNotice.FAILED -> R.string.save_failed
                 SaveNotice.FONT_FAILED -> R.string.font_failed
@@ -74,9 +79,32 @@ fun EditorScreen(
                 SaveNotice.BATCH_PREMIUM -> R.string.batch_premium
             },
         )
-        LaunchedEffect(it) {
-            snackbar.showSnackbar(message)
-            onDismissNotice()
+        val saved = state.savedCopy
+        if (notice == SaveNotice.REPORT && saved != null) {
+            AlertDialog(
+                onDismissRequest = onDismissNotice,
+                title = { Text(message) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { context.shareCopies(listOf(saved), pdf = true) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.share_pdf))
+                        }
+                        OutlinedButton(onClick = { context.openReport(saved) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.open_pdf))
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = onDismissNotice) { Text(stringResource(R.string.done)) } },
+            )
+        } else {
+            val copy = saved?.takeIf { notice == SaveNotice.GALLERY || notice == SaveNotice.DOCUMENT }
+            val share = if (copy != null) stringResource(R.string.share) else null
+            LaunchedEffect(notice, copy) {
+                val result = snackbar.showSnackbar(message, actionLabel = share, withDismissAction = copy != null,
+                    duration = if (copy != null) SnackbarDuration.Long else SnackbarDuration.Short)
+                onDismissNotice()
+                if (result == SnackbarResult.ActionPerformed && copy != null) context.shareCopies(listOf(copy))
+            }
         }
     }
     Surface(Modifier.fillMaxSize()) {
@@ -157,17 +185,7 @@ private fun Editor(
             IconButton(onClick = { onAction(EditorAction.Redo) }, enabled = state.canRedo && !state.busy) {
                 Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.redo), Modifier.graphicsLayer { scaleX = -1f })
             }
-            Button(
-                onClick = onSave,
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                enabled = preview is Preview.Ready && state.details.canSave && !state.busy && !state.loadingMap,
-            ) {
-                Text(stringResource(when {
-                    state.saving -> R.string.saving
-                    state.batch.isNotEmpty() -> R.string.save_this
-                    else -> R.string.save_copy
-                }))
-            }
+            ExportButton(state, preview is Preview.Ready && state.details.canSave, onSave, onAction, thumbnail)
         }
         if (state.batch.isNotEmpty()) BatchBar(state, onAction, thumbnail)
         BoxWithConstraints(Modifier.fillMaxSize()) {

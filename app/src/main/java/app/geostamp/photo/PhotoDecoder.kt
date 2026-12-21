@@ -17,6 +17,8 @@ class PhotoDecoder(private val resolver: ContentResolver) {
 
     fun thumbnail(uri: Uri) = decode(uri, maxSide = 192)
 
+    internal fun report(uri: Uri, crop: PhotoCrop) = decode(uri, maxSide = 1600, crop = crop)
+
     fun original(uri: Uri, crop: PhotoCrop = PhotoCrop.Full) = decode(uri, maxSide = null, crop = crop)
 
     private fun decode(uri: Uri, maxSide: Int?, crop: PhotoCrop = PhotoCrop.Full): Bitmap {
@@ -39,8 +41,9 @@ class PhotoDecoder(private val resolver: ContentResolver) {
             }
         }
         // Map the upright selection back to raw pixels so rotation and crop share one output buffer.
-        val region = Rect(0, 0, bounds.outWidth, bounds.outHeight)
-        if (crop != PhotoCrop.Full) {
+        fun sourceRegion(width: Int, height: Int): Rect {
+            val region = Rect(0, 0, width, height)
+            if (crop == PhotoCrop.Full) return region
             val upright = RectF(region).also { transform.mapRect(it) }
             val selected = RectF(crop.pixels(upright.width().toInt(), upright.height().toInt()))
             selected.offset(upright.left, upright.top)
@@ -48,7 +51,9 @@ class PhotoDecoder(private val resolver: ContentResolver) {
             check(transform.invert(inverse))
             inverse.mapRect(selected)
             selected.round(region)
+            return region
         }
+        val region = sourceRegion(bounds.outWidth, bounds.outHeight)
         val pixels = bounds.outWidth.toLong() * bounds.outHeight
         val needsCopy = !transform.isIdentity || crop != PhotoCrop.Full
         val extra = if (needsCopy) region.width().toLong() * region.height() else 0L
@@ -59,7 +64,7 @@ class PhotoDecoder(private val resolver: ContentResolver) {
             ?: throw IOException("Cannot decode photo")
         if (!needsCopy) return bitmap
         return try {
-            if (maxSide != null) region.set(0, 0, bitmap.width, bitmap.height)
+            if (maxSide != null) region.set(sourceRegion(bitmap.width, bitmap.height))
             Bitmap.createBitmap(bitmap, region.left, region.top, region.width(), region.height(), transform, true)
         } finally {
             bitmap.recycle()

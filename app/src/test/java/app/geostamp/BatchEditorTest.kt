@@ -17,11 +17,15 @@ import app.geostamp.photo.PhotoCrop
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.photo.photoDetails
+import app.geostamp.report.PhotoReport
+import app.geostamp.report.ReportSpec
 import app.geostamp.stamp.*
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Rule
@@ -62,7 +66,7 @@ class BatchEditorTest {
         editor = EditorViewModel(
             restored ?: SavedStateHandle(), PhotoExporter(resolver, PhotoDecoder(resolver), app.resources.geoStampLogo()),
             PresetStore(folder.root), PlacesDatabase.get(app).places(), maps,
-            FeatureAccess { it == PremiumFeature.BATCH_PHOTOS && batchGranted }, read,
+            FeatureAccess { it == PremiumFeature.BATCH_PHOTOS && batchGranted }, PhotoReport(app, PhotoDecoder(resolver)), read,
         ) { error("No font requested") }
         if (restored == null) editor.selectBatch(photos + photos.first())
         editor.awaitReady()
@@ -204,6 +208,50 @@ class BatchEditorTest {
         assertNull(state.draft.media)
         show(third)
         assertSame(sharedMap, state.draft.stamp().media?.map)
+    }
+
+    @Test fun lazyExportSkipsInvalidDetailsAndContinuesAfterAnUnavailablePhoto() = runBlocking {
+        val reads = mutableListOf<Uri>()
+        val batch = BatchDrafts(photos, design) { uri ->
+            reads += uri
+            if (uri == photos.first()) details(uri).copy(latitude = "91") else details(uri)
+        }
+        val progress = mutableListOf<BatchProgress>()
+        val output = Uri.parse("content://copies/3")
+        val result = batch.export(null, { false }, { progress += it }) { uri, draft ->
+            if (uri == photos[1]) throw IOException("Storage unavailable")
+            assertEquals(photos[2], uri)
+            assertEquals(details(uri), draft.details)
+            assertEquals(design, draft.design)
+            output
+        }
+        assertEquals(photos, reads)
+        assertEquals(listOf(0, 1, 2), progress.map { it.completed })
+        assertEquals(mapOf(0 to ExportIssue.DETAILS, 1 to ExportIssue.FAILED), result.failures)
+        assertEquals(mapOf(2 to output), result.copies)
+    }
+
+    @Test fun reportChecksThePairAndDestinationBeforeReadingOrWriting() {
+        val reads = mutableListOf<Uri>()
+        openBatch { reads += it; details(it) }
+        val target = Uri.parse("content://reports/1")
+        val pair = ReportSpec(1, 2, "Visit", "Job notes")
+        for (spec in listOf(pair.copy(before = 2), pair.copy(after = photos.size), pair.copy(before = -1))) {
+            editor.action(EditorAction.SaveReport(spec, target))
+            assertEquals(SaveNotice.REPORT_INVALID, state.notice)
+            editor.dismissNotice()
+        }
+        editor.action(EditorAction.SaveReport(pair, photos.first()))
+        assertEquals(SaveNotice.REPORT_INVALID, state.notice)
+        batchGranted = false
+        editor.action(EditorAction.SaveReport(pair, target))
+        assertEquals(SaveNotice.BATCH_PREMIUM, state.notice)
+        editor.dismissNotice()
+        editor.action(EditorAction.SaveBatch())
+        assertEquals(SaveNotice.BATCH_PREMIUM, state.notice)
+        assertEquals(listOf(photos.first()), reads)
+        assertNull(state.savedCopy)
+        assertFalse(state.busy)
     }
 
     @Test fun copyingStyleOnceIncludesUnvisitedPhotosWithoutLinkingTheirDetails() {

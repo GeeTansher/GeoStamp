@@ -14,6 +14,10 @@ import java.time.ZoneId
 import java.io.File
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.photo.PhotoTooLarge
+import app.geostamp.report.InvalidReport
+import app.geostamp.report.PhotoReport
+import app.geostamp.report.ReportPhoto
+import app.geostamp.report.ReportSpec
 import app.geostamp.stamp.ImportedFont
 import app.geostamp.stamp.PresetStore
 import app.geostamp.stamp.StampDesign
@@ -32,6 +36,8 @@ data class EditorState(
     val photo: Uri? = null,
     val batch: List<Uri> = emptyList(),
     val batchSource: Uri? = null,
+    val progress: BatchProgress? = null,
+    val batchResult: BatchResult? = null,
     val readingPhoto: Boolean = false,
     val draft: Draft = Draft(),
     val canUndo: Boolean = false,
@@ -41,6 +47,7 @@ data class EditorState(
     val loadingMap: Boolean = false,
     val updatingDesign: Boolean = false,
     val saving: Boolean = false,
+    val savedCopy: Uri? = null,
     val notice: SaveNotice? = null,
 ) {
     val details get() = draft.details
@@ -51,6 +58,9 @@ data class EditorState(
 }
 
 sealed interface EditorAction {
+    data class SaveBatch(val folder: Uri? = null, val retry: Boolean = false) : EditorAction
+    data object StopBatch : EditorAction
+    data class SaveReport(val spec: ReportSpec, val document: Uri) : EditorAction
     data class ShowPhoto(val uri: Uri) : EditorAction
     data class ApplyToAll(val enabled: Boolean) : EditorAction
     data object CopyStyleToAll : EditorAction
@@ -75,6 +85,7 @@ sealed interface EditorAction {
 enum class SaveNotice {
     GALLERY, DOCUMENT, TOO_LARGE, FAILED, FONT_FAILED, PRESET_FAILED, PRESET_SAVED,
     PLACE_SAVED, PLACE_FAILED, MAP_FAILED, MAP_LIMIT, STYLE_COPIED, BATCH_PREMIUM,
+    REPORT, REPORT_INVALID, REPORT_FAILED,
 }
 
 class EditorViewModel(
@@ -84,6 +95,7 @@ class EditorViewModel(
     private val places: Places,
     private val maps: StaticMaps,
     private val access: FeatureAccess,
+    private val reports: PhotoReport,
     private val readPhotoDetails: (Uri) -> StampDetails,
     private val loadFont: (Uri) -> ImportedFont,
 ) : ViewModel() {
@@ -101,7 +113,7 @@ class EditorViewModel(
         val restored = state.value
         val batch = savedState.get<ArrayList<Uri>>("batch").orEmpty()
         if (restored.photo != null && restored.photo in batch && requestBatchAccess()) {
-            batchDrafts = BatchDrafts(batch, restored.design)
+            batchDrafts = BatchDrafts(batch, restored.design, readPhotoDetails)
             showPhoto(restored.photo)
         }
         viewModelScope.launch {
@@ -145,7 +157,8 @@ class EditorViewModel(
         ) {
             previous.photo.path?.let { path -> viewModelScope.launch(Dispatchers.IO) { File(path).delete() } }
         }
-        batchDrafts = batch.takeIf { it.isNotEmpty() }?.let { BatchDrafts(it, previous.design) }
+        batchDrafts = batch.takeIf { it.isNotEmpty() }?.let { BatchDrafts(it, previous.design, readPhotoDetails) }
+        mutableState.update { it.copy(batchResult = null, savedCopy = null) }
         savedState["batch"] = ArrayList(batch)
         savedState["captured"] = captured
         val draft = when {
@@ -170,27 +183,23 @@ class EditorViewModel(
         }
         if (draft != null || batch == null) return
         detailsJob = viewModelScope.launch {
-            val details = withContext(Dispatchers.IO) {
-                try {
-                    readPhotoDetails(uri)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    StampDetails.now().copy(batchTimeSource = BatchTimeSource.IMPORT)
-                }
-            }
-            history = EditHistory(batch.initialize(uri, details))
+            history = EditHistory(batch.resolve(uri))
             mutableState.update { it.copy(draft = history.current, readingPhoto = false) }
         }
     }
 
     fun action(event: EditorAction) {
         if (event == EditorAction.Finish) return history.finish()
+        if (event == EditorAction.StopBatch) {
+            return mutableState.update { it.copy(progress = it.progress?.copy(stopping = true)) }
+        }
         if (!state.value.canSwitchPhoto) return
         if (state.value.readingPhoto && event !is EditorAction.ShowPhoto) return
         if (batchDrafts != null && !requestBatchAccess()) return
         val draft = history.current
         when (event) {
+            is EditorAction.SaveBatch -> return saveBatch(event)
+            is EditorAction.SaveReport -> return saveReport(event)
             is EditorAction.ShowPhoto -> {
                 if (event.uri in state.value.batch && event.uri != state.value.photo) showPhoto(event.uri)
                 return
@@ -252,7 +261,7 @@ class EditorViewModel(
             }
             EditorAction.Undo -> history.undo()
             EditorAction.Redo -> history.redo()
-            EditorAction.Finish -> return
+            EditorAction.Finish, EditorAction.StopBatch -> return
             is EditorAction.SavePreset -> return designTask(success = SaveNotice.PRESET_SAVED) {
                 presets.save(event.name, draft.design)
                 null
@@ -351,7 +360,42 @@ class EditorViewModel(
     }
 
     fun dismissNotice() {
-        mutableState.update { it.copy(notice = null) }
+        mutableState.update { it.copy(notice = null, savedCopy = null) }
+    }
+
+    private fun saveBatch(request: EditorAction.SaveBatch) {
+        val batch = batchDrafts ?: return
+        if (state.value.loadingMap) return
+        val previous = if (request.retry) state.value.batchResult ?: return else null
+        mutableState.update { it.copy(saving = true, batchResult = null, notice = null, savedCopy = null) }
+        viewModelScope.launch {
+            var result = previous
+            try {
+                result = batch.export(
+                    previous,
+                    shouldStop = { state.value.progress?.stopping == true || !requestBatchAccess() },
+                    progress = { step -> mutableState.update { it.copy(progress = step) } },
+                ) { photo, draft ->
+                    exporter.save(photo, draft.stamp(), null, draft.design, draft.crop, folder = request.folder)
+                }
+            } finally {
+                mutableState.update { it.copy(saving = false, progress = null, batchResult = result) }
+            }
+        }
+    }
+
+    private fun saveReport(request: EditorAction.SaveReport) {
+        val batch = batchDrafts ?: return
+        if (state.value.loadingMap) return
+        val spec = request.spec
+        if (!spec.validFor(batch.photos.size) || request.document in batch.photos) return notice(SaveNotice.REPORT_INVALID)
+        saveCopy(SaveNotice.REPORT) {
+            suspend fun photo(index: Int): ReportPhoto {
+                val uri = batch.photos[index]
+                return ReportPhoto(uri, batch.resolve(uri))
+            }
+            reports.save(request.document, spec, photo(spec.before), photo(spec.after))
+        }
     }
 
     fun save(document: Uri? = null) {
@@ -359,21 +403,33 @@ class EditorViewModel(
         val photo = snapshot.photo ?: return
         if (snapshot.busy || snapshot.loadingMap || !snapshot.details.canSave) return
         if (batchDrafts != null && !requestBatchAccess()) return
-        mutableState.update { it.copy(saving = true, notice = null) }
+        if (document in snapshot.batch || document == photo) return notice(SaveNotice.FAILED)
+        saveCopy(if (document == null) SaveNotice.GALLERY else SaveNotice.DOCUMENT) {
+            exporter.save(photo, snapshot.draft.stamp(), document, snapshot.design, snapshot.draft.crop)
+        }
+    }
+
+    private fun saveCopy(success: SaveNotice, write: suspend () -> Uri) {
+        mutableState.update { it.copy(saving = true, notice = null, savedCopy = null) }
         viewModelScope.launch {
-            val notice = try {
-                exporter.save(photo, snapshot.draft.stamp(), document, snapshot.design, snapshot.draft.crop)
-                if (document == null) SaveNotice.GALLERY else SaveNotice.DOCUMENT
+            var output: Uri? = null
+            var notice: SaveNotice? = null
+            try {
+                output = write()
+                notice = success
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: InvalidReport) {
+                notice = SaveNotice.REPORT_INVALID
             } catch (_: PhotoTooLarge) {
-                SaveNotice.TOO_LARGE
+                notice = SaveNotice.TOO_LARGE
             } catch (_: OutOfMemoryError) {
-                SaveNotice.TOO_LARGE
+                notice = SaveNotice.TOO_LARGE
             } catch (_: Exception) {
-                SaveNotice.FAILED
+                notice = if (success == SaveNotice.REPORT) SaveNotice.REPORT_FAILED else SaveNotice.FAILED
+            } finally {
+                mutableState.update { it.copy(saving = false, notice = notice, savedCopy = output) }
             }
-            mutableState.update { it.copy(saving = false, notice = notice) }
         }
     }
 }

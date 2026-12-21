@@ -27,6 +27,7 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModelProvider
 import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorViewModel
+import app.geostamp.editor.ExportIssue
 import app.geostamp.editor.SaveNotice
 import app.geostamp.editor.StampDetails
 import app.geostamp.location.LocationMedia
@@ -140,6 +141,55 @@ class PhotoPipelineTest {
             assertEquals(900, copy.height)
             assertEquals(Color.WHITE, copy.getPixel(5, 5))
             assertEquals("https://www.google.com/maps/search/?api=1&query=29.39%2C79.45", readQr(copy, copy.pixels()))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun stopAndRetryPublishEachSuccessfulCopyOnceAndKeepCropsPerPhoto() {
+        fun write(file: File) {
+            file.outputStream().use {
+                Bitmap.createBitmap(480, 320, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 95, it)
+            }
+        }
+        val first = folder.newFile("before.jpg").also(::write)
+        val second = folder.newFile("after.jpg").also(::write)
+        val third = folder.newFile("unavailable.jpg")
+        val gallery = registerGallery()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val editor = ViewModelProvider(controller.get())[EditorViewModel::class.java]
+            val photos = listOf(first, second, third).map { Uri.fromFile(it) }
+            editor.selectBatch(photos)
+            editor.awaitReady()
+            editor.action(EditorAction.Crop(PhotoCrop(0f, 0f, 0.5f, 1f)))
+            editor.action(EditorAction.ShowPhoto(photos[1]))
+            editor.awaitReady()
+            editor.action(EditorAction.ApplyToAll(true))
+            editor.action(EditorAction.SaveBatch())
+            assertEquals(0, editor.state.value.progress?.index)
+            editor.action(EditorAction.StopBatch)
+            editor.awaitReady()
+            val stopped = requireNotNull(editor.state.value.batchResult)
+            assertEquals(setOf(0), stopped.copies.keys)
+            assertTrue(stopped.failures.isEmpty())
+            assertEquals(240, BitmapFactory.decodeFile(gallery.output.path).width)
+
+            editor.action(EditorAction.SaveBatch(retry = true))
+            editor.awaitReady()
+            val partial = requireNotNull(editor.state.value.batchResult)
+            assertEquals(setOf(0, 1), partial.copies.keys)
+            assertEquals(ExportIssue.FAILED, partial.failures[2])
+            assertEquals(480, resolver.openInputStream(partial.copies.getValue(1))!!.use { BitmapFactory.decodeStream(it).width })
+            write(third)
+            editor.action(EditorAction.SaveBatch(retry = true))
+            editor.awaitReady()
+            val complete = requireNotNull(editor.state.value.batchResult)
+            assertTrue(complete.failures.isEmpty())
+            assertEquals(3, complete.copies.size)
+            assertEquals(partial.copies, complete.copies.filterKeys { it < 2 })
+            assertEquals(listOf(1, 0, 1, 0, 1, 0), gallery.pending)
+            assertEquals(photos[1], editor.state.value.photo)
         } finally {
             controller.pause().stop().destroy()
         }
@@ -273,6 +323,11 @@ class PhotoPipelineTest {
         val crop = PhotoCrop(0f, 0.25f, 0.5f, 1f)
         val preview = decoder.preview(source)
         val selected = crop.pixels(preview.width, preview.height)
+        val report = decoder.report(source, crop)
+        assertEquals(300, report.width)
+        assertEquals(900, report.height)
+        assertTrue(Color.red(report.getPixel(10, 10)) > 240)
+        report.recycle()
         val gallery = registerGallery()
         runBlocking { PhotoExporter(resolver, decoder, defaultLogo).save(source, details.stamp(), null, crop = crop) }
         val copy = BitmapFactory.decodeFile(gallery.output.path)
@@ -580,17 +635,19 @@ class PhotoPipelineTest {
     }
 
     private class Gallery(val output: File) : ContentProvider() {
+        private var nextId = 0
         val pending = mutableListOf<Int>()
         var deleted = false
         var rejectWrite = false
         override fun onCreate() = true
         override fun insert(uri: Uri, values: ContentValues?): Uri {
             pending.add(values!!.getAsInteger(MediaStore.Images.Media.IS_PENDING))
-            return Uri.withAppendedPath(uri, "1")
+            return Uri.withAppendedPath(uri, (++nextId).toString())
         }
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
             if (rejectWrite) throw FileNotFoundException("Simulated unavailable storage")
-            return ParcelFileDescriptor.open(output, ParcelFileDescriptor.MODE_READ_WRITE)
+            val target = if (uri.lastPathSegment == "1") output else File(output.parentFile, "copy-${uri.lastPathSegment}.jpg")
+            return ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE)
         }
         override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<out String>?): Int {
             pending.add(values!!.getAsInteger(MediaStore.Images.Media.IS_PENDING))
