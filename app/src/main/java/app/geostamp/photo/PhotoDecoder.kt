@@ -4,6 +4,8 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import java.io.IOException
@@ -13,11 +15,9 @@ class PhotoTooLarge : IOException()
 class PhotoDecoder(private val resolver: ContentResolver) {
     fun preview(uri: Uri) = decode(uri, maxSide = 2048)
 
-    fun logo(uri: Uri) = decode(uri, maxSide = 384)
+    fun original(uri: Uri, crop: PhotoCrop = PhotoCrop.Full) = decode(uri, maxSide = null, crop = crop)
 
-    fun original(uri: Uri) = decode(uri, maxSide = null)
-
-    private fun decode(uri: Uri, maxSide: Int?): Bitmap {
+    private fun decode(uri: Uri, maxSide: Int?, crop: PhotoCrop = PhotoCrop.Full): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("Invalid photo")
@@ -36,17 +36,29 @@ class PhotoDecoder(private val resolver: ContentResolver) {
                 while (longest > maxSide.toLong() * inSampleSize) inSampleSize *= 2
             }
         }
-        // Rotating or mirroring temporarily needs a second full-size pixel buffer.
+        // Map the upright selection back to raw pixels so rotation and crop share one output buffer.
+        val region = Rect(0, 0, bounds.outWidth, bounds.outHeight)
+        if (crop != PhotoCrop.Full) {
+            val upright = RectF(region).also { transform.mapRect(it) }
+            val selected = RectF(crop.pixels(upright.width().toInt(), upright.height().toInt()))
+            selected.offset(upright.left, upright.top)
+            val inverse = Matrix()
+            check(transform.invert(inverse))
+            inverse.mapRect(selected)
+            selected.round(region)
+        }
         val pixels = bounds.outWidth.toLong() * bounds.outHeight
-        val bytesPerPixel = if (transform.isIdentity) 4 else 8
-        if (maxSide == null && pixels > Runtime.getRuntime().maxMemory() / 2 / bytesPerPixel) {
+        val needsCopy = !transform.isIdentity || crop != PhotoCrop.Full
+        val extra = if (needsCopy) region.width().toLong() * region.height() else 0L
+        if (maxSide == null && pixels + extra > Runtime.getRuntime().maxMemory() / 8) {
             throw PhotoTooLarge()
         }
         val bitmap = open(uri).use { BitmapFactory.decodeStream(it, null, options) }
             ?: throw IOException("Cannot decode photo")
-        if (transform.isIdentity) return bitmap
+        if (!needsCopy) return bitmap
         return try {
-            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
+            if (maxSide != null) region.set(0, 0, bitmap.width, bitmap.height)
+            Bitmap.createBitmap(bitmap, region.left, region.top, region.width(), region.height(), transform, true)
         } finally {
             bitmap.recycle()
         }

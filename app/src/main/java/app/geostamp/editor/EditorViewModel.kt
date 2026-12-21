@@ -5,7 +5,7 @@ import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.geostamp.photo.PhotoDecoder
+import app.geostamp.photo.PhotoCrop
 import app.geostamp.location.*
 import java.time.Instant
 import java.time.ZoneId
@@ -51,6 +51,7 @@ sealed interface EditorAction {
     data object ToggleMap : EditorAction
     data class ImportFont(val uri: Uri) : EditorAction
     data class Details(val value: StampDetails) : EditorAction
+    data class Crop(val value: PhotoCrop) : EditorAction
     data class Design(val value: StampDesign, val continuous: Boolean = false) : EditorAction
     data class SavePreset(val name: String) : EditorAction
     data class LoadPreset(val name: String) : EditorAction
@@ -61,14 +62,13 @@ sealed interface EditorAction {
 }
 
 enum class SaveNotice {
-    GALLERY, DOCUMENT, TOO_LARGE, FAILED, LOGO_FAILED, FONT_FAILED, PRESET_FAILED, PRESET_SAVED,
+    GALLERY, DOCUMENT, TOO_LARGE, FAILED, FONT_FAILED, PRESET_FAILED, PRESET_SAVED,
     PLACE_SAVED, PLACE_FAILED, MAP_FAILED, MAP_LIMIT,
 }
 
 class EditorViewModel(
     private val savedState: SavedStateHandle,
     private val exporter: PhotoExporter,
-    private val decoder: PhotoDecoder,
     private val presets: PresetStore,
     private val places: Places,
     private val maps: StaticMaps,
@@ -114,7 +114,7 @@ class EditorViewModel(
         val draft = when {
             captured != null -> Draft(captureDetails(captured), previous.design)
             previous.details.photoSource != PhotoSource.GALLERY -> Draft(design = previous.design)
-            else -> previous.draft
+            else -> previous.draft.copy(crop = PhotoCrop.Full)
         }
         history = EditHistory(draft)
         mutableState.update { it.copy(photo = uri, draft = draft, canUndo = false, canRedo = false, notice = null) }
@@ -125,6 +125,7 @@ class EditorViewModel(
         if (state.value.busy) return
         val draft = history.current
         when (event) {
+            is EditorAction.Crop -> history.record(draft.copy(crop = event.value))
             is EditorAction.UsePlace -> history.record(draft.withDetails(event.place.applyTo(draft.details)))
             is EditorAction.UseDevice -> history.record(draft.withDetails(draft.details.copy(
                 latitude = event.point.latitude, longitude = event.point.longitude,
@@ -235,12 +236,6 @@ class EditorViewModel(
         mutableState.update { it.copy(draft = history.current, canUndo = history.canUndo, canRedo = history.canRedo) }
     }
 
-    fun selectLogo(uri: Uri?) {
-        if (uri == null || state.value.busy) return
-        val design = history.current.design
-        designTask(failure = SaveNotice.LOGO_FAILED) { design.copy(logo = decoder.logo(uri)) }
-    }
-
     private fun designTask(
         success: SaveNotice? = null,
         failure: SaveNotice = SaveNotice.PRESET_FAILED,
@@ -279,7 +274,7 @@ class EditorViewModel(
         mutableState.update { it.copy(saving = true, notice = null) }
         viewModelScope.launch {
             val notice = try {
-                exporter.save(photo, snapshot.draft.stamp(), document, snapshot.design)
+                exporter.save(photo, snapshot.draft.stamp(), document, snapshot.design, snapshot.draft.crop)
                 if (document == null) SaveNotice.GALLERY else SaveNotice.DOCUMENT
             } catch (e: CancellationException) {
                 throw e

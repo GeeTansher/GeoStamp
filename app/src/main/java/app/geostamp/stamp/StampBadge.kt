@@ -1,5 +1,6 @@
 package app.geostamp.stamp
 
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -9,28 +10,27 @@ import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.graphics.withSave
-import androidx.core.graphics.withTranslation
+import androidx.core.graphics.drawable.toBitmap
+import app.geostamp.R
+
+internal fun Resources.geoStampLogo() = getDrawable(R.drawable.ic_geostamp, null).toBitmap(384, 384)
 
 internal class StampBadge(
     style: StampStyle,
-    private val logo: Bitmap?,
-    source: String,
+    private val logo: Bitmap,
     maxWidth: Float,
 ) {
-    private val icon = 48f * style.logoScale
-    val height = maxOf(66f, icon + 16f)
+    private val icon = 42f * style.logoScale
+    val height = if (style.showBadge) icon + 16f else 0f
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         textSize = 30f
         typeface = Typeface.DEFAULT_BOLD
         color = style.palette.accent
     }
-    private val suffix = "  /  $source"
-    private val brand = TextUtils.ellipsize(
-        style.brand.trim().ifBlank { "GeoStamp" }, paint,
-        maxWidth - icon - 48f - paint.measureText(suffix), TextUtils.TruncateAt.END,
+    private val label = TextUtils.ellipsize(
+        style.brand.trim(), paint, maxWidth - icon - 36f, TextUtils.TruncateAt.END,
     ).toString()
-    private val label = brand + suffix
-    private val badgeWidth = minOf(maxWidth, paint.measureText(label) + icon + 48f)
+    private val badgeWidth = icon + if (label.isEmpty()) 20f else paint.measureText(label) + 36f
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pin = Path().apply {
         moveTo(0f, 0.48f)
@@ -41,20 +41,22 @@ internal class StampBadge(
         fillType = Path.FillType.EVEN_ODD
     }
 
-    fun draw(canvas: Canvas, cardWidth: Float, background: Paint, right: Boolean) {
-        canvas.withTranslation(if (right) cardWidth - badgeWidth else 0f, 0f) {
-            drawRoundRect(0f, 0f, badgeWidth, this@StampBadge.height - 3f, 18f, 18f, background)
-            val cx = 14f + icon / 2
-            val cy = (this@StampBadge.height - 3f) / 2
-            if (logo == null) {
-                drawPin(this, cx, cy, icon, paint.color)
-            } else {
-                val fit = icon / maxOf(logo.width, logo.height)
-                val w = logo.width * fit / 2
-                val h = logo.height * fit / 2
-                drawBitmap(logo, null, RectF(cx - w, cy - h, cx + w, cy + h), paint)
-            }
-            drawText(label, icon + 25f, cy - (paint.ascent() + paint.descent()) / 2, paint)
+    fun addTab(outline: Path, right: Float) {
+        if (height == 0f) return
+        // Join the tab and card in one fill so translucent backgrounds never overlap twice.
+        outline.addRoundRect(right - badgeWidth, 0f, right, height + 38f, 16f, 16f, Path.Direction.CW)
+    }
+
+    fun draw(canvas: Canvas, right: Float) {
+        if (height == 0f) return
+        val cx = right - badgeWidth + 10f + icon / 2
+        val cy = height / 2
+        val fit = icon / maxOf(logo.width, logo.height)
+        val w = logo.width * fit / 2
+        val h = logo.height * fit / 2
+        canvas.drawBitmap(logo, null, RectF(cx - w, cy - h, cx + w, cy + h), paint)
+        if (label.isNotEmpty()) {
+            canvas.drawText(label, cx + icon / 2 + 10f, cy - (paint.ascent() + paint.descent()) / 2, paint)
         }
     }
 

@@ -4,7 +4,12 @@
     <string name="choose_photo">Choose a photo</string>
     <string name="change_photo">Change photo</string>
     <string name="privacy">Only the photo you choose. Your original stays untouched.</string>
-    <string name="source_label">MANUAL</string>
+    <string name="photo_gallery">Photo: Gallery</string>
+    <string name="photo_camera">Photo: Camera</string>
+    <string name="photo_edited">Photo: Camera (date or time edited)</string>
+    <string name="location_manual">Location: Entered manually</string>
+    <string name="location_saved">Location: Saved place</string>
+    <string name="location_device">Location: This device</string>
     <string name="load_failed">Couldn’t open this photo. Choose another image.</string>
     <string name="loading">Opening photo…</string>
     <string name="save_copy">Save copy</string>
@@ -36,7 +41,14 @@
     <string name="check_coordinates">Check latitude and longitude in Location.</string>
     <string name="sample_preview_label">SAMPLE PREVIEW</string>
     <string name="photo_preview_description">Photo preview</string>
-    <string name="position_hint">Drag, pinch or tap here to align</string>
+    <string name="position_hint">Align</string>
+    <string name="hide_tools">Hide tools</string>
+    <string name="show_tools">Show tools</string>
+    <string name="crop">Crop</string>
+    <string name="crop_photo">Crop photo</string>
+    <string name="crop_logo">Crop logo (1:1)</string>
+    <string name="crop_hint">Drag the corners to resize or drag inside to move.</string>
+    <string name="apply_crop">Apply</string>
     <string name="position_title">Stamp position</string>
     <string name="reset_position">Reset position</string>
     <string-array name="stamp_positions">
@@ -56,7 +68,7 @@
     <string name="redo">Redo</string>
     <string name="style">Style</string>
     <string-array name="style_sections">
-        <item>Looks</item><item>Size</item><item>Logo</item><item>Saved</item>
+        <item>Looks</item><item>Size</item><item>Badge</item><item>Saved</item>
     </string-array>
     <string-array name="templates">
         <item>Classic</item><item>Card</item><item>Simple</item>
@@ -73,10 +85,11 @@
     <string name="rotation">Rotation</string>
     <string name="reset">Reset</string>
     <string name="pinch_hint">Pinch or twist with two fingers. The stamp shrinks to fit at the edges.</string>
-    <string name="badge_name">Badge name</string>
+    <string name="show_badge">Show badge</string>
+    <string name="badge_name">Badge text (optional)</string>
     <string name="choose_logo">Choose logo</string>
     <string name="change_logo">Change logo</string>
-    <string name="remove_logo">Remove</string>
+    <string name="remove_logo">Use GeoStamp</string>
     <string name="logo_size">Logo size</string>
     <string name="logo_failed">Couldn’t load that logo. Try another image.</string>
     <string name="import_font">Import font (TTF or OTF)</string>

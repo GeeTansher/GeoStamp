@@ -2,11 +2,13 @@ package app.geostamp.editor
 
 import app.geostamp.stamp.StampDesign
 import app.geostamp.location.LocationMedia
+import app.geostamp.photo.PhotoCrop
 
 data class Draft(
     val details: StampDetails = StampDetails.now(),
     val design: StampDesign = StampDesign(),
     val media: LocationMedia? = null,
+    val crop: PhotoCrop = PhotoCrop.Full,
 ) {
     fun withDetails(next: StampDetails) = copy(details = next, media = media?.takeIf { it.point == next.point })
     fun stamp() = details.stamp(media)

@@ -20,6 +20,11 @@ fun LocationExtras(state: EditorState, onAction: (EditorAction) -> Unit) {
     val links = LocalUriHandler.current
     val mapsAvailable = BuildConfig.MAP_ORIGIN.isNotEmpty()
     if (point != null) {
+        Text(stringResource(when (details.coordinateSource) {
+            CoordinateSource.MANUAL -> R.string.location_manual
+            CoordinateSource.SAVED -> R.string.location_saved
+            CoordinateSource.DEVICE -> R.string.location_device
+        }), style = MaterialTheme.typography.bodySmall)
         val existing = state.places.any { it.name.equals(details.title.trim(), ignoreCase = true) }
         if (details.title.isBlank()) {
             Text(stringResource(R.string.name_place), style = MaterialTheme.typography.bodySmall)

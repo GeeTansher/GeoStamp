@@ -1,6 +1,11 @@
 package app.geostamp.ui
 
 import android.content.res.Configuration
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -10,12 +15,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -40,7 +51,6 @@ fun EditorScreen(
     state: EditorState,
     decoder: PhotoDecoder,
     onPick: () -> Unit,
-    onPickLogo: () -> Unit,
     onAction: (EditorAction) -> Unit,
     onSave: () -> Unit,
     onDismissNotice: () -> Unit,
@@ -53,7 +63,6 @@ fun EditorScreen(
                 SaveNotice.DOCUMENT -> R.string.saved_document
                 SaveNotice.TOO_LARGE -> R.string.too_large
                 SaveNotice.FAILED -> R.string.save_failed
-                SaveNotice.LOGO_FAILED -> R.string.logo_failed
                 SaveNotice.FONT_FAILED -> R.string.font_failed
                 SaveNotice.PRESET_FAILED -> R.string.preset_failed
                 SaveNotice.PRESET_SAVED -> R.string.preset_saved
@@ -74,7 +83,34 @@ fun EditorScreen(
                 Welcome(onPick)
             } else {
                 val preview = key(state.photo) { loadPreview(state.photo, decoder) }
-                Editor(state, preview, onPick, onPickLogo, onAction, onSave)
+                var logoUri by rememberSaveable(state.photo) { mutableStateOf<Uri?>(null) }
+                val picker = rememberLauncherForActivityResult(PickVisualMedia()) { logoUri = it }
+                Editor(state, preview, onPick, {
+                    picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                }, onAction, onSave)
+                logoUri?.let { uri ->
+                    val logo = key(uri) { loadPreview(uri, decoder) }
+                    when (logo) {
+                        Preview.Loading -> AlertDialog(
+                            onDismissRequest = { logoUri = null },
+                            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+                            confirmButton = {
+                                TextButton(onClick = { logoUri = null }) { Text(stringResource(R.string.cancel)) }
+                            },
+                        )
+                        Preview.Error -> {
+                            val message = stringResource(R.string.logo_failed)
+                            LaunchedEffect(uri) {
+                                snackbar.showSnackbar(message)
+                                logoUri = null
+                            }
+                        }
+                        is Preview.Ready -> CropDialog(logo.image, square = true, onCancel = { logoUri = null }) {
+                            onAction(EditorAction.Design(state.design.copy(logo = it.logo(logo.image))))
+                            logoUri = null
+                        }
+                    }
+                }
             }
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
@@ -89,7 +125,19 @@ private fun Editor(
     onPickLogo: () -> Unit,
     onAction: (EditorAction) -> Unit,
     onSave: () -> Unit,
+    initiallyCollapsed: Boolean = false,
 ) {
+    var collapsed by rememberSaveable { mutableStateOf(initiallyCollapsed) }
+    var cropping by rememberSaveable(state.photo) { mutableStateOf(false) }
+    val controls = rememberSaveableStateHolder()
+    val focus = LocalFocusManager.current
+    BackHandler(enabled = collapsed && !cropping) { collapsed = false }
+    if (cropping && preview is Preview.Ready) {
+        CropDialog(preview.image, initial = state.draft.crop, onCancel = { cropping = false }) {
+            onAction(EditorAction.Crop(it))
+            cropping = false
+        }
+    }
     Column(
         Modifier.widthIn(max = 1100.dp).fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -124,28 +172,49 @@ private fun Editor(
                     when (preview) {
                         is Preview.Ready -> {
                             Box(Modifier.weight(1f)) {
-                                PhotoPreview(preview.image, state.draft.stamp(), state.design, onAction, !state.busy)
+                                PhotoPreview(preview.image, state.draft.stamp(), state.design, onAction, !state.busy, state.draft.crop)
                                 if (state.updatingDesign || state.loadingMap) LinearProgressIndicator(Modifier.fillMaxWidth())
                             }
-                            PositionPicker(state.design.position, {
-                                onAction(EditorAction.Design(state.design.copy(position = it)))
-                            }, !state.busy)
+                            Row(
+                                Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(enabled = !state.busy, onClick = {
+                                    focus.clearFocus()
+                                    cropping = true
+                                }) { Text(stringResource(R.string.crop)) }
+                                PositionPicker(state.design.position, {
+                                    onAction(EditorAction.Design(state.design.copy(position = it)))
+                                }, !state.busy)
+                                FilledTonalButton(onClick = {
+                                    focus.clearFocus()
+                                    collapsed = !collapsed
+                                }, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                                    Text(stringResource(if (collapsed) R.string.show_tools else R.string.hide_tools))
+                                }
+                            }
                         }
                         Preview.Error -> Text(stringResource(R.string.load_failed), Modifier.padding(24.dp))
                         Preview.Loading -> Text(stringResource(R.string.loading))
                     }
                 }
             }
-            if (maxWidth >= 640.dp && maxWidth > maxHeight) {
+            if (collapsed && preview is Preview.Ready) {
+                photo()
+            } else if (maxWidth >= 640.dp && maxWidth > maxHeight) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Box(Modifier.weight(1f)) { photo() }
-                    EditorControls(state, onAction, onPickLogo, Modifier.weight(1f))
+                    controls.SaveableStateProvider("tools") {
+                        EditorControls(state, onAction, onPickLogo, Modifier.weight(1f))
+                    }
                 }
             } else {
                 val controlsHeight = (maxHeight * 0.55f).coerceAtMost(320.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.weight(1f)) { photo() }
-                    EditorControls(state, onAction, onPickLogo, Modifier.height(controlsHeight))
+                    controls.SaveableStateProvider("tools") {
+                        EditorControls(state, onAction, onPickLogo, Modifier.height(controlsHeight))
+                    }
                 }
             }
         }
@@ -170,6 +239,18 @@ private fun EditorPreview() {
     GeoStampTheme {
         Surface {
             Editor(EditorState(draft = Draft(details)), Preview.Ready(photo), {}, {}, {}, {})
+        }
+    }
+}
+
+@ComposePreview(name = "Large preview", widthDp = 360, heightDp = 720)
+@Composable
+private fun LargePreview() {
+    val resources = LocalResources.current
+    val photo = remember(resources) { resources.getDrawable(R.drawable.sample_hills, null).toBitmap(720, 1260) }
+    GeoStampTheme {
+        Surface {
+            Editor(EditorState(draft = Draft(sampleDetails())), Preview.Ready(photo), {}, {}, {}, {}, initiallyCollapsed = true)
         }
     }
 }

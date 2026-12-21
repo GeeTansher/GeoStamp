@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -33,9 +34,11 @@ import androidx.compose.ui.unit.dp
 import app.geostamp.R
 import app.geostamp.editor.EditorAction
 import app.geostamp.editor.StampText
+import app.geostamp.photo.PhotoCrop
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.stamp.StampDesign
 import app.geostamp.stamp.StampLayout
+import app.geostamp.stamp.geoStampLogo
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -70,11 +73,14 @@ fun PhotoPreview(
     design: StampDesign,
     onAction: (EditorAction) -> Unit,
     enabled: Boolean,
+    crop: PhotoCrop = PhotoCrop.Full,
 ) {
-    val source = stringResource(R.string.source_label)
+    val resources = LocalResources.current
+    val defaultLogo = remember(resources) { resources.geoStampLogo() }
     val description = stringResource(R.string.photo_preview_description)
-    val layout = remember(image, source, text, design.style, design.logo, design.customFont) {
-        StampLayout(text, source, image.width.toFloat() / image.height, design.style, design.logo, design.customFont)
+    val source = remember(image, crop) { crop.pixels(image.width, image.height) }
+    val layout = remember(source, defaultLogo, text, design.style, design.logo, design.customFont) {
+        StampLayout(text, defaultLogo, source.width().toFloat() / source.height(), design.style, design.logo, design.customFont)
     }
     val paint = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
     val position = design.position
@@ -87,7 +93,7 @@ fun PhotoPreview(
         val target = 48.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown()
-            val photo = image.fittedTo(size.width.toFloat(), size.height.toFloat())
+            val photo = source.fittedTo(size.width.toFloat(), size.height.toFloat())
             if (!photo.contains(down.position.x, down.position.y)) return@awaitEachGesture
             val original = currentDesign
             val start = original.position
@@ -125,9 +131,9 @@ fun PhotoPreview(
         }
     }
     Canvas(Modifier.fillMaxSize().semantics { contentDescription = description }.then(gestures)) {
-        val photo = image.fittedTo(size.width, size.height)
+        val photo = source.fittedTo(size.width, size.height)
         drawIntoCanvas {
-            it.nativeCanvas.drawBitmap(image, null, photo, paint)
+            it.nativeCanvas.drawBitmap(image, source, photo, paint)
             layout.draw(it.nativeCanvas, photo, position)
         }
         if (dragging) {
@@ -145,9 +151,9 @@ fun PhotoPreview(
     }
 }
 
-private fun Bitmap.fittedTo(viewWidth: Float, viewHeight: Float): RectF {
-    val scale = minOf(viewWidth / width, viewHeight / height)
-    val left = (viewWidth - scale * width) / 2
-    val top = (viewHeight - scale * height) / 2
+internal fun android.graphics.Rect.fittedTo(viewWidth: Float, viewHeight: Float): RectF {
+    val scale = minOf(viewWidth / width(), viewHeight / height())
+    val left = (viewWidth - scale * width()) / 2
+    val top = (viewHeight - scale * height()) / 2
     return RectF(left, top, viewWidth - left, viewHeight - top)
 }

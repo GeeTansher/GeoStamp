@@ -35,6 +35,7 @@ class PresetStore(filesDir: File) {
             with(design.style) {
                 put("template", template.name).put("palette", palette.name).put("font", font.name)
                 put("textScale", textScale).put("opacity", opacity).put("logoScale", logoScale).put("brand", brand)
+                put("showBadge", showBadge)
             }
             design.logo?.let {
                 val buffer = ByteArrayOutputStream()
@@ -72,6 +73,7 @@ class PresetStore(filesDir: File) {
                 opacity = number("opacity"),
                 logoScale = number("logoScale"),
                 brand = data.getString("brand"),
+                showBadge = data.optBoolean("showBadge", true),
             ),
             logo = if (data.has("logo")) {
                 val bytes = Base64.decode(data.getString("logo"), Base64.NO_WRAP)

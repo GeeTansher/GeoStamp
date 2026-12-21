@@ -81,10 +81,11 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
             }
         }
         2 -> {
+            StampSwitch(R.string.show_badge, style.showBadge) { change(style.copy(showBadge = it)) }
+            if (!style.showBadge) return
             OutlinedTextField(
                 value = style.brand, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.badge_name)) },
-                placeholder = { Text(stringResource(R.string.app_name)) },
                 onValueChange = {
                     if (it.length <= StampStyle.BRAND_LIMIT) change(style.copy(brand = it.replace("\n", "").replace("\r", "")))
                 },

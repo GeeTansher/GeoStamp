@@ -19,6 +19,7 @@ data class StampStyle(
     val opacity: Float = 0.8f,
     val logoScale: Float = 1f,
     val brand: String = "",
+    val showBadge: Boolean = true,
 ) {
     init {
         require(textScale in TEXT_RANGE && opacity in OPACITY_RANGE && logoScale in LOGO_RANGE)

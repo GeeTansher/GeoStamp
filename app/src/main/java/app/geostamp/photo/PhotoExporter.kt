@@ -21,21 +21,22 @@ import kotlinx.coroutines.withContext
 class PhotoExporter(
     private val resolver: ContentResolver,
     private val decoder: PhotoDecoder,
-    private val sourceLabel: String,
+    private val defaultLogo: Bitmap,
 ) {
     suspend fun save(
         source: Uri,
         stamp: StampText,
         document: Uri?,
         design: StampDesign = StampDesign(),
+        crop: PhotoCrop = PhotoCrop.Full,
     ) = withContext(Dispatchers.IO) {
         require(document != source)
-        val bitmap = decoder.original(source)
+        val bitmap = decoder.original(source, crop)
         try {
             currentCoroutineContext().ensureActive()
             val width = bitmap.width.toFloat()
             val height = bitmap.height.toFloat()
-            StampLayout(stamp, sourceLabel, width / height, design.style, design.logo, design.customFont)
+            StampLayout(stamp, defaultLogo, width / height, design.style, design.logo, design.customFont)
                 .draw(Canvas(bitmap), RectF(0f, 0f, width, height), design.position)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 publish(bitmap)

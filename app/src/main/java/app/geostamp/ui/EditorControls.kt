@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import app.geostamp.R
 import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorState
+import app.geostamp.editor.PhotoSource
 import app.geostamp.editor.StampDetails
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -73,6 +74,11 @@ fun EditorControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickL
             ) {
                 when (tab) {
                     0 -> {
+                        Text(stringResource(when (details.photoSource) {
+                            PhotoSource.GALLERY -> R.string.photo_gallery
+                            PhotoSource.CAMERA -> R.string.photo_camera
+                            PhotoSource.CAMERA_EDITED -> R.string.photo_edited
+                        }), style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(
                             value = details.title,
                             onValueChange = { if (it.length <= 64) onEdit(details.copy(title = it)) },
@@ -115,17 +121,20 @@ fun EditorControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickL
 }
 
 @Composable
-internal fun LocationControls(details: StampDetails, onEdit: (StampDetails) -> Unit) {
+internal fun StampSwitch(label: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().toggleable(
-            value = details.showCoordinates,
-            role = Role.Switch,
-            onValueChange = { onEdit(details.copy(showCoordinates = it)) },
-        ),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.show_coordinates), Modifier.weight(1f))
-        Switch(checked = details.showCoordinates, onCheckedChange = null)
+        Text(stringResource(label), Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Composable
+internal fun LocationControls(details: StampDetails, onEdit: (StampDetails) -> Unit) {
+    StampSwitch(R.string.show_coordinates, details.showCoordinates) {
+        onEdit(details.copy(showCoordinates = it))
     }
     if (details.showCoordinates) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

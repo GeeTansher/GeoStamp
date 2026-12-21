@@ -17,7 +17,9 @@ import android.view.MotionEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModelProvider
 import app.geostamp.editor.EditorAction
@@ -30,13 +32,16 @@ import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import app.geostamp.photo.PhotoDecoder
+import app.geostamp.photo.PhotoCrop
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.stamp.*
+import app.geostamp.ui.CropCanvas
 import app.geostamp.ui.PhotoPreview
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.time.ZoneId
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -57,6 +62,7 @@ import org.robolectric.shadows.ShadowContentResolver
 class PhotoPipelineTest {
     @get:Rule val folder = TemporaryFolder()
     private val resolver get() = RuntimeEnvironment.getApplication().contentResolver
+    private val defaultLogo by lazy { RuntimeEnvironment.getApplication().resources.geoStampLogo() }
     private val details = StampDetails.now(ZoneId.of("Asia/Kolkata")).copy(
         title = "नैनीताल, उत्तराखंड",
         note = "आज पहाड़ों पर सूरज बहुत खूबसूरत है। ".repeat(4),
@@ -109,7 +115,7 @@ class PhotoPipelineTest {
             val half = minOf(cx, cy)
             assertTrue(half > 0f)
             val photo = RectF(cx - half, cy - half, cx + half, cy + half)
-            val layout = StampLayout(text, activity.getString(R.string.source_label), 1f)
+            val layout = StampLayout(text, defaultLogo, 1f)
             val card = layout.bounds(photo)
             fun drag(x: Float, y: Float) {
                 val time = SystemClock.uptimeMillis()
@@ -175,13 +181,12 @@ class PhotoPipelineTest {
         val preview = decoder.preview(source)
         assertEquals(800, preview.width)
         assertEquals(1600, preview.height)
-        val label = "MANUAL"
-        val layout = StampLayout(details.stamp(), label, 0.5f)
+        val layout = StampLayout(details.stamp(), defaultLogo, 0.5f)
         val position = StampPosition(1f, 0f)
         layout.draw(Canvas(preview), RectF(0f, 0f, 800f, 1600f), position)
 
         val gallery = registerGallery()
-        val exporter = PhotoExporter(resolver, decoder, label)
+        val exporter = PhotoExporter(resolver, decoder, defaultLogo)
         runBlocking { exporter.save(source, details.stamp(), null, StampDesign(position)) }
         assertEquals(listOf(1, 0), gallery.pending)
         assertArrayEquals(original, file.readBytes())
@@ -200,14 +205,109 @@ class PhotoPipelineTest {
         assertTrue(Color.red(copy.getPixel(2 * x - 40, 2 * y)) > 230)
     }
 
+    @Test fun croppedExportUsesUprightOriginalPixelsAndLeavesTheSourceIntact() {
+        val file = folder.newFile("rotated.jpg")
+        val raw = Bitmap.createBitmap(2400, 1200, Bitmap.Config.ARGB_8888)
+        raw.eraseColor(Color.BLUE)
+        Canvas(raw).drawRect(600f, 600f, 2400f, 1200f, android.graphics.Paint().apply { color = Color.RED })
+        file.outputStream().use { raw.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        raw.recycle()
+        ExifInterface(file).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        val original = file.readBytes()
+        val source = Uri.fromFile(file)
+        val decoder = PhotoDecoder(resolver)
+        val crop = PhotoCrop(0f, 0.25f, 0.5f, 1f)
+        val preview = decoder.preview(source)
+        val selected = crop.pixels(preview.width, preview.height)
+        val gallery = registerGallery()
+        runBlocking { PhotoExporter(resolver, decoder, defaultLogo).save(source, details.stamp(), null, crop = crop) }
+        val copy = BitmapFactory.decodeFile(gallery.output.path)
+        assertEquals(600, copy.width)
+        assertEquals(1800, copy.height)
+        assertEquals(2 * selected.width(), copy.width)
+        assertEquals(2 * selected.height(), copy.height)
+        assertTrue(Color.red(copy.getPixel(550, 50)) > 240)
+        assertTrue(Color.red(copy.getPixel(50, 50)) > 240)
+        assertArrayEquals(original, file.readBytes())
+    }
+
+    @Test fun cropIsUndoableButDoesNotCarryOverToAnotherPhoto() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val editor = ViewModelProvider(controller.get())[EditorViewModel::class.java]
+            editor.select(Uri.parse("content://test/first"))
+            val crop = PhotoCrop(0.1f, 0.2f, 0.9f, 1f)
+            editor.action(EditorAction.Crop(crop))
+            editor.action(EditorAction.Undo)
+            assertEquals(PhotoCrop.Full, editor.state.value.draft.crop)
+            editor.action(EditorAction.Redo)
+            assertEquals(crop, editor.state.value.draft.crop)
+            editor.select(Uri.parse("content://test/second"))
+            assertEquals(PhotoCrop.Full, editor.state.value.draft.crop)
+            assertFalse(editor.state.value.canUndo)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun cropHandlesResizeAndMoveButKeepLogosSquare() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val image = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888)
+            val selection = mutableStateOf(PhotoCrop.Full)
+            val square = mutableStateOf(false)
+            fun renderFrame() = shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
+            activity.setContent {
+                CropCanvas(image, square.value, selection.value, Modifier.fillMaxSize()) { selection.value = it }
+            }
+            val view = activity.findViewById<View>(android.R.id.content)
+            renderFrame()
+            val half = minOf(view.width, view.height) / 2f - 16f * activity.resources.displayMetrics.density
+            val cx = view.width / 2f
+            val cy = view.height / 2f
+            fun drag(x: Float, y: Float, dx: Float, dy: Float) {
+                val start = SystemClock.uptimeMillis()
+                fun send(action: Int, time: Long, px: Float, py: Float) {
+                    val event = MotionEvent.obtain(start, start + time, action, cx + px * half, cy + py * half, 0)
+                    view.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                send(MotionEvent.ACTION_DOWN, 0, x, y)
+                send(MotionEvent.ACTION_MOVE, 20, x + dx, y + dy)
+                send(MotionEvent.ACTION_UP, 40, x + dx, y + dy)
+                renderFrame()
+            }
+            drag(-1f, -1f, 0.6f, 0.2f)
+            assertEquals(0.30f, selection.value.left, 0.01f)
+            assertEquals(0.10f, selection.value.top, 0.01f)
+            selection.value = PhotoCrop.Full
+            square.value = true
+            renderFrame()
+            drag(-1f, -1f, 0.6f, 0.2f)
+            assertEquals(selection.value.left, selection.value.top, 0.01f)
+            val width = 1f - selection.value.left
+            assertTrue(width < 1f)
+            drag(0f, 0f, -0.9f, -0.9f)
+            assertEquals(0f, selection.value.left, 0.01f)
+            assertEquals(width, selection.value.right, 0.01f)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun customBadgeSurvivesRelaunchAndRotationInTheExport() {
         val logoFile = folder.newFile("logo.png")
         val logo = Bitmap.createBitmap(1200, 600, Bitmap.Config.ARGB_8888)
         logo.eraseColor(Color.MAGENTA)
         logoFile.outputStream().use { logo.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val decoder = PhotoDecoder(resolver)
-        val sampled = decoder.logo(Uri.fromFile(logoFile))
-        assertTrue(sampled.width <= 384 && sampled.width == sampled.height * 2)
+        val preview = decoder.preview(Uri.fromFile(logoFile))
+        val sampled = PhotoCrop.square(preview.width, preview.height).logo(preview)
+        assertTrue(sampled.width <= 384 && sampled.width == sampled.height)
         val style = StampStyle(StampTemplate.CARD, StampPalette.OCEAN, StampFont.SERIF, 1.1f, 0.65f, 1.5f, "Studio")
         val design = StampDesign(StampPosition(0.5f, 0.5f, 0.82f, 90f), style, sampled)
         val name = "Site / North"
@@ -225,18 +325,18 @@ class PhotoPipelineTest {
         bitmap.eraseColor(Color.WHITE)
         source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         val gallery = registerGallery()
-        val exporter = PhotoExporter(resolver, decoder, "MANUAL")
+        val exporter = PhotoExporter(resolver, decoder, defaultLogo)
         val text = details.copy(showCoordinates = true).stamp()
         runBlocking { exporter.save(Uri.fromFile(source), text, null, loaded) }
         val copy = BitmapFactory.decodeFile(gallery.output.path)
-        val bounds = StampLayout(text, "MANUAL", 1f, style, loaded.logo)
+        val bounds = StampLayout(text, defaultLogo, 1f, style, loaded.logo)
             .bounds(RectF(0f, 0f, 1080f, 1080f), loaded.position)
         var logoPixels = 0
         for (x in 0 until copy.width step 3) for (y in 0 until copy.height step 3) {
             val pixel = copy.getPixel(x, y)
             if (Color.red(pixel) > 210 && Color.green(pixel) < 50 && Color.blue(pixel) > 210) {
                 assertTrue(bounds.contains(x.toFloat(), y.toFloat()))
-                assertTrue(x > bounds.centerX() && y < bounds.centerY())
+                assertTrue(x > bounds.centerX() && y > bounds.centerY())
                 logoPixels++
             }
         }
@@ -261,7 +361,7 @@ class PhotoPipelineTest {
 
     @Test fun rotatedStampsFitAndEmptyCornersDoNotGrabTouches() {
         for (template in StampTemplate.entries) for (aspect in listOf(0.5f, 1f, 2f, 6f)) {
-            val layout = StampLayout(details.copy(showCoordinates = true).stamp(), "MANUAL", aspect,
+            val layout = StampLayout(details.copy(showCoordinates = true).stamp(), defaultLogo, aspect,
                 StampStyle(template = template, textScale = 1.4f))
             val photo = RectF(32f, 44f, 32f + 900f * aspect, 944f)
             for (angle in listOf(-135f, -90f, 0f, 20f, 45f, 180f)) {
@@ -271,6 +371,79 @@ class PhotoPipelineTest {
                 if (angle == 45f) assertFalse(placed.contains(placed.bounds.left, placed.bounds.top, 0f))
             }
         }
+    }
+
+    @Test fun mapGrowsWithWrappedDetailsAndFillsThePanelWithoutStretching() {
+        val visible = details.copy(showCoordinates = true, title = "Nainital")
+        val map = Bitmap.createBitmap(384, 384, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+        val media = LocationMedia(requireNotNull(visible.point), map)
+        val photo = RectF(0f, 0f, 1080f, 1920f)
+        fun render(note: String): Float {
+            val layout = StampLayout(visible.copy(note = note).stamp(media), defaultLogo, 1080f / 1920,
+                StampStyle(showBadge = false))
+            val bounds = layout.bounds(photo)
+            val output = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
+            layout.draw(Canvas(output), photo)
+            val x = bounds.left.toInt() + 3
+            val top = bounds.top.toInt() + 3
+            val bottom = bounds.bottom.toInt() - 3
+            for (y in listOf(top, bottom)) {
+                assertEquals(Color.CYAN, output.getPixel(x, y))
+                assertTrue(Color.alpha(output.getPixel(bounds.centerX().toInt(), y)) > 0)
+            }
+            val side = (0 until output.width).count { output.getPixel(it, bounds.centerY().toInt()) == Color.CYAN }
+            assertEquals(bounds.height(), side.toFloat(), 2f)
+            return bounds.height()
+        }
+        val short = render("Mall Road")
+        assertTrue(render("A long address near the lake, ".repeat(4)) > short)
+    }
+
+    @Test fun mapAndQrSplitTheFullHeightEvenWithWrappedDetails() {
+        val visible = details.copy(showCoordinates = true)
+        val point = requireNotNull(visible.point)
+        val map = Bitmap.createBitmap(384, 384, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.CYAN) }
+        val media = LocationMedia(point, map, point.qrCode())
+        val photo = RectF(0f, 0f, 1080f, 1920f)
+        for (note in listOf("Mall Road", visible.note)) {
+            val layout = StampLayout(visible.copy(note = note).stamp(media), defaultLogo, 1080f / 1920,
+                StampStyle(showBadge = false))
+            val output = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
+            layout.draw(Canvas(output), photo)
+            val bounds = layout.bounds(photo)
+            val x = bounds.left.toInt() + 3
+            val column = (0 until output.height).map { output.getPixel(x, it) }
+            val mapRows = column.indices.filter { column[it] == Color.CYAN }
+            val qrRows = column.indices.filter { column[it] == Color.WHITE }
+            assertEquals(bounds.top, mapRows.first().toFloat(), 1f)
+            assertEquals(bounds.bottom, qrRows.last() + 1f, 1f)
+            assertTrue(mapRows.last() < qrRows.first())
+            assertEquals(mapRows.size.toFloat(), qrRows.size.toFloat(), 1f)
+        }
+    }
+
+    @Test fun hidingBadgeReclaimsSpaceAndKeepsCustomIconInPreset() {
+        val icon = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.MAGENTA) }
+        val store = PresetStore(folder.root)
+        store.save("Hidden", StampDesign(style = StampStyle(showBadge = false), logo = icon))
+        val loaded = store.load("Hidden")
+        assertFalse(loaded.style.showBadge)
+        assertTrue(icon.sameAs(loaded.logo))
+        val photo = RectF(0f, 0f, 1080f, 1920f)
+        val text = details.stamp()
+        val hidden = StampLayout(text, defaultLogo, 1080f / 1920, loaded.style, loaded.logo)
+        val shown = StampLayout(text, defaultLogo, 1080f / 1920, loaded.style.copy(showBadge = true), loaded.logo)
+        val top = shown.bounds(photo).top
+        val body = hidden.bounds(photo).top
+        assertTrue(body > top)
+        val output = Bitmap.createBitmap(1080, 1920, Bitmap.Config.ARGB_8888)
+        val x = shown.bounds(photo).right.toInt() - ((body - top) / 2).toInt()
+        val y = ((body + top) / 2).toInt()
+        hidden.draw(Canvas(output), photo)
+        assertEquals(Color.TRANSPARENT, output.getPixel(x, y))
+        shown.draw(Canvas(output), photo)
+        assertEquals(Color.MAGENTA, output.getPixel(x, y))
+        assertEquals(Color.TRANSPARENT, output.getPixel(x - 100, y))
     }
 
     @Test fun qrInExportedJpegScansToSelectedPointWithMapShown() {
@@ -283,7 +456,7 @@ class PhotoPipelineTest {
         bitmap.eraseColor(Color.WHITE)
         source.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         val gallery = registerGallery()
-        val exporter = PhotoExporter(resolver, PhotoDecoder(resolver), "MANUAL")
+        val exporter = PhotoExporter(resolver, PhotoDecoder(resolver), defaultLogo)
         runBlocking { exporter.save(Uri.fromFile(source), text, null) }
         val result = BitmapFactory.decodeFile(gallery.output.path)
         val pixels = IntArray(result.width * result.height)
@@ -300,7 +473,7 @@ class PhotoPipelineTest {
             Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 95, it)
         }
         gallery.rejectWrite = true
-        val exporter = PhotoExporter(resolver, PhotoDecoder(resolver), "GALLERY / MANUAL DETAILS")
+        val exporter = PhotoExporter(resolver, PhotoDecoder(resolver), defaultLogo)
         assertThrows(IOException::class.java) {
             runBlocking { exporter.save(Uri.fromFile(source), details.stamp(), null) }
         }
@@ -320,7 +493,7 @@ class PhotoPipelineTest {
     @Test fun longTextFitsEachPhotoRatherThanTheSurroundingViewport() {
         for (aspect in listOf(0.5f, 1f, 1.5f, 6f)) {
             val photo = RectF(40f, 35f, 40f + 600f * aspect, 635f)
-            val layout = StampLayout(details.stamp(), "GALLERY / MANUAL DETAILS", aspect)
+            val layout = StampLayout(details.stamp(), defaultLogo, aspect)
             for (x in listOf(0f, 0.5f, 0.73f, 1f)) for (y in listOf(0f, 0.5f, 0.23f, 1f)) {
                 val position = StampPosition(x, y)
                 val card = layout.bounds(photo, position)

@@ -21,6 +21,7 @@ import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.stamp.ImportedFont
 import app.geostamp.stamp.PresetStore
+import app.geostamp.stamp.geoStampLogo
 import app.geostamp.ui.EditorScreen
 import app.geostamp.ui.PhotoSourcePicker
 import app.geostamp.ui.GeoStampTheme
@@ -30,10 +31,10 @@ class MainActivity : ComponentActivity() {
     private val editor by viewModels<EditorViewModel> {
         viewModelFactory {
             initializer {
-                val exporter = PhotoExporter(application.contentResolver, decoder, getString(R.string.source_label))
                 val app = application
+                val exporter = PhotoExporter(app.contentResolver, decoder, app.resources.geoStampLogo())
                 EditorViewModel(
-                    createSavedStateHandle(), exporter, decoder, PresetStore(app.filesDir),
+                    createSavedStateHandle(), exporter, PresetStore(app.filesDir),
                     PlacesDatabase.get(app).places(), StaticMaps.worker(app.cacheDir, BuildConfig.MAP_ORIGIN),
                 ) { uri ->
                     requireNotNull(app.contentResolver.openInputStream(uri)).use { ImportedFont.read(it, app.cacheDir) }
@@ -47,7 +48,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val picker = rememberLauncherForActivityResult(PickVisualMedia(), editor::select)
-            val logoPicker = rememberLauncherForActivityResult(PickVisualMedia(), editor::selectLogo)
             val document = rememberLauncherForActivityResult(CreateDocument("image/jpeg")) {
                 if (it != null) editor.save(it)
             }
@@ -60,7 +60,6 @@ class MainActivity : ComponentActivity() {
                         state = editor.state.collectAsStateWithLifecycle().value,
                         decoder = decoder,
                         onPick = choose,
-                        onPickLogo = { logoPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
                         onAction = editor::action,
                         onSave = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) editor.save()
