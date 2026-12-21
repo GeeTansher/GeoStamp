@@ -51,10 +51,12 @@ sealed interface Preview {
 }
 
 @Composable
-fun loadPreview(uri: Uri, decoder: PhotoDecoder): Preview {
-    val preview by produceState<Preview>(Preview.Loading, uri) {
+fun loadPreview(uri: Uri, decoder: PhotoDecoder, thumbnail: Boolean = false): Preview {
+    val preview by produceState<Preview>(Preview.Loading, uri, thumbnail) {
         value = try {
-            withContext(Dispatchers.IO) { Preview.Ready(decoder.preview(uri)) }
+            withContext(Dispatchers.IO) {
+                Preview.Ready(if (thumbnail) decoder.thumbnail(uri) else decoder.preview(uri))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

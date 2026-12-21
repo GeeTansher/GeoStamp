@@ -8,17 +8,20 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.CreateDocument
+import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.viewModels
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import app.geostamp.access.FeatureAccess
 import app.geostamp.editor.EditorViewModel
 import app.geostamp.location.PlacesDatabase
 import app.geostamp.location.StaticMaps
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.PhotoExporter
+import app.geostamp.photo.photoDetails
 import app.geostamp.stamp.ImportedFont
 import app.geostamp.stamp.PresetStore
 import app.geostamp.stamp.geoStampLogo
@@ -36,6 +39,8 @@ class MainActivity : ComponentActivity() {
                 EditorViewModel(
                     createSavedStateHandle(), exporter, PresetStore(app.filesDir),
                     PlacesDatabase.get(app).places(), StaticMaps.worker(app.cacheDir, BuildConfig.MAP_ORIGIN),
+                    access = FeatureAccess { BuildConfig.DEBUG },
+                    readPhotoDetails = app.contentResolver::photoDetails,
                 ) { uri ->
                     requireNotNull(app.contentResolver.openInputStream(uri)).use { ImportedFont.read(it, app.cacheDir) }
                 }
@@ -48,12 +53,18 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val picker = rememberLauncherForActivityResult(PickVisualMedia(), editor::select)
+            val batchPicker = rememberLauncherForActivityResult(PickMultipleVisualMedia(), editor::selectBatch)
             val document = rememberLauncherForActivityResult(CreateDocument("image/jpeg")) {
                 if (it != null) editor.save(it)
             }
             GeoStampTheme {
                 PhotoSourcePicker(
                     onGallery = { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) },
+                    onBatch = {
+                        if (editor.requestBatchAccess()) {
+                            batchPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+                        }
+                    },
                     onCapture = editor::captured,
                 ) { choose ->
                     EditorScreen(

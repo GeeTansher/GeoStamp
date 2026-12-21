@@ -70,6 +70,8 @@ fun EditorScreen(
                 SaveNotice.PLACE_FAILED -> R.string.place_failed
                 SaveNotice.MAP_FAILED -> R.string.map_failed
                 SaveNotice.MAP_LIMIT -> R.string.map_limit
+                SaveNotice.STYLE_COPIED -> R.string.style_copied
+                SaveNotice.BATCH_PREMIUM -> R.string.batch_premium
             },
         )
         LaunchedEffect(it) {
@@ -85,9 +87,9 @@ fun EditorScreen(
                 val preview = key(state.photo) { loadPreview(state.photo, decoder) }
                 var logoUri by rememberSaveable(state.photo) { mutableStateOf<Uri?>(null) }
                 val picker = rememberLauncherForActivityResult(PickVisualMedia()) { logoUri = it }
-                Editor(state, preview, onPick, {
+                Editor(state, if (state.readingPhoto) Preview.Loading else preview, onPick, {
                     picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
-                }, onAction, onSave)
+                }, onAction, onSave, thumbnail = { uri -> loadPreview(uri, decoder, thumbnail = true) })
                 logoUri?.let { uri ->
                     val logo = key(uri) { loadPreview(uri, decoder) }
                     when (logo) {
@@ -126,6 +128,7 @@ private fun Editor(
     onAction: (EditorAction) -> Unit,
     onSave: () -> Unit,
     initiallyCollapsed: Boolean = false,
+    thumbnail: @Composable (Uri) -> Preview = { Preview.Loading },
 ) {
     var collapsed by rememberSaveable { mutableStateOf(initiallyCollapsed) }
     var cropping by rememberSaveable(state.photo) { mutableStateOf(false) }
@@ -144,8 +147,8 @@ private fun Editor(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
-                TextButton(onClick = onPick, enabled = !state.busy) {
-                    Text(stringResource(R.string.change_photo))
+                TextButton(onClick = onPick, enabled = state.canSwitchPhoto) {
+                    Text(stringResource(if (state.batch.isEmpty()) R.string.change_photo else R.string.change_batch))
                 }
             }
             IconButton(onClick = { onAction(EditorAction.Undo) }, enabled = state.canUndo && !state.busy) {
@@ -159,9 +162,14 @@ private fun Editor(
                 contentPadding = PaddingValues(horizontal = 14.dp),
                 enabled = preview is Preview.Ready && state.details.canSave && !state.busy && !state.loadingMap,
             ) {
-                Text(stringResource(if (state.saving) R.string.saving else R.string.save_copy))
+                Text(stringResource(when {
+                    state.saving -> R.string.saving
+                    state.batch.isNotEmpty() -> R.string.save_this
+                    else -> R.string.save_copy
+                }))
             }
         }
+        if (state.batch.isNotEmpty()) BatchBar(state, onAction, thumbnail)
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val photo: @Composable () -> Unit = {
                 Column(
@@ -199,7 +207,7 @@ private fun Editor(
                     }
                 }
             }
-            if (collapsed && preview is Preview.Ready) {
+            if (state.readingPhoto || collapsed && preview !is Preview.Error) {
                 photo()
             } else if (maxWidth >= 640.dp && maxWidth > maxHeight) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

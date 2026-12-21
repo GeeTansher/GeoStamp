@@ -15,6 +15,8 @@ class PhotoTooLarge : IOException()
 class PhotoDecoder(private val resolver: ContentResolver) {
     fun preview(uri: Uri) = decode(uri, maxSide = 2048)
 
+    fun thumbnail(uri: Uri) = decode(uri, maxSide = 192)
+
     fun original(uri: Uri, crop: PhotoCrop = PhotoCrop.Full) = decode(uri, maxSide = null, crop = crop)
 
     private fun decode(uri: Uri, maxSide: Int?, crop: PhotoCrop = PhotoCrop.Full): Bitmap {

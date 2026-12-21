@@ -5,6 +5,8 @@ import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.geostamp.access.FeatureAccess
+import app.geostamp.access.PremiumFeature
 import app.geostamp.photo.PhotoCrop
 import app.geostamp.location.*
 import java.time.Instant
@@ -21,12 +23,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class EditorState(
     val photo: Uri? = null,
+    val batch: List<Uri> = emptyList(),
+    val batchSource: Uri? = null,
+    val readingPhoto: Boolean = false,
     val draft: Draft = Draft(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -39,10 +45,15 @@ data class EditorState(
 ) {
     val details get() = draft.details
     val design get() = draft.design
-    val busy get() = saving || updatingDesign
+    val applyToAll get() = batchSource != null
+    val canSwitchPhoto get() = !saving && !updatingDesign
+    val busy get() = !canSwitchPhoto || readingPhoto
 }
 
 sealed interface EditorAction {
+    data class ShowPhoto(val uri: Uri) : EditorAction
+    data class ApplyToAll(val enabled: Boolean) : EditorAction
+    data object CopyStyleToAll : EditorAction
     data class UsePlace(val place: Place) : EditorAction
     data class DeletePlace(val place: Place) : EditorAction
     data object SavePlace : EditorAction
@@ -63,7 +74,7 @@ sealed interface EditorAction {
 
 enum class SaveNotice {
     GALLERY, DOCUMENT, TOO_LARGE, FAILED, FONT_FAILED, PRESET_FAILED, PRESET_SAVED,
-    PLACE_SAVED, PLACE_FAILED, MAP_FAILED, MAP_LIMIT,
+    PLACE_SAVED, PLACE_FAILED, MAP_FAILED, MAP_LIMIT, STYLE_COPIED, BATCH_PREMIUM,
 }
 
 class EditorViewModel(
@@ -72,6 +83,8 @@ class EditorViewModel(
     private val presets: PresetStore,
     private val places: Places,
     private val maps: StaticMaps,
+    private val access: FeatureAccess,
+    private val readPhotoDetails: (Uri) -> StampDetails,
     private val loadFont: (Uri) -> ImportedFont,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(EditorState(
@@ -80,9 +93,17 @@ class EditorViewModel(
     ))
     val state = mutableState.asStateFlow()
     private var history = EditHistory(state.value.draft)
+    private var batchDrafts: BatchDrafts? = null
+    private var detailsJob: Job? = null
     private var mapJob: Job? = null
 
     init {
+        val restored = state.value
+        val batch = savedState.get<ArrayList<Uri>>("batch").orEmpty()
+        if (restored.photo != null && restored.photo in batch && requestBatchAccess()) {
+            batchDrafts = BatchDrafts(batch, restored.design)
+            showPhoto(restored.photo)
+        }
         viewModelScope.launch {
             val names = withContext(Dispatchers.IO) { presets.names() }
             mutableState.update { it.copy(presets = names) }
@@ -95,6 +116,19 @@ class EditorViewModel(
 
     fun select(uri: Uri?) = openPhoto(uri, null)
 
+    fun requestBatchAccess(): Boolean {
+        if (access.allows(PremiumFeature.BATCH_PHOTOS)) return true
+        notice(SaveNotice.BATCH_PREMIUM)
+        return false
+    }
+
+    fun selectBatch(photos: List<Uri>) {
+        val batch = photos.distinct()
+        if (batch.size < 2) return select(batch.firstOrNull())
+        if (!requestBatchAccess()) return
+        openPhoto(batch.first(), null, batch)
+    }
+
     fun captured(uri: Uri, time: Long) = openPhoto(uri, time)
 
     private fun captureDetails(time: Long): StampDetails {
@@ -102,29 +136,81 @@ class EditorViewModel(
         return StampDetails(at.toLocalDateTime().withSecond(0).withNano(0), at.zone, photoSource = PhotoSource.CAMERA)
     }
 
-    private fun openPhoto(uri: Uri?, captured: Long?) {
-        if (uri == null || state.value.busy || uri == state.value.photo) return
+    private fun openPhoto(uri: Uri?, captured: Long?, batch: List<Uri> = emptyList()) {
         val previous = state.value
-        cancelMap()
-        if (previous.details.photoSource != PhotoSource.GALLERY && previous.photo?.scheme == "file") {
+        if (uri == null || !previous.canSwitchPhoto) return
+        if (uri == previous.photo && batch.isEmpty() && previous.batch.isEmpty()) return
+        if (previous.details.photoSource != PhotoSource.GALLERY && previous.photo?.scheme == "file" &&
+            previous.photo != uri && previous.photo !in batch
+        ) {
             previous.photo.path?.let { path -> viewModelScope.launch(Dispatchers.IO) { File(path).delete() } }
         }
-        savedState["photo"] = uri
+        batchDrafts = batch.takeIf { it.isNotEmpty() }?.let { BatchDrafts(it, previous.design) }
+        savedState["batch"] = ArrayList(batch)
         savedState["captured"] = captured
         val draft = when {
+            batch.isNotEmpty() -> null
             captured != null -> Draft(captureDetails(captured), previous.design)
-            previous.details.photoSource != PhotoSource.GALLERY -> Draft(design = previous.design)
+            previous.batch.isNotEmpty() || previous.details.photoSource != PhotoSource.GALLERY -> Draft(design = previous.design)
             else -> previous.draft.copy(crop = PhotoCrop.Full)
         }
-        history = EditHistory(draft)
-        mutableState.update { it.copy(photo = uri, draft = draft, canUndo = false, canRedo = false, notice = null) }
+        showPhoto(uri, draft)
+    }
+
+    private fun showPhoto(uri: Uri, single: Draft? = null) {
+        val batch = batchDrafts
+        if (batch?.source == null) cancelMap()
+        detailsJob?.cancel()
+        savedState["photo"] = uri
+        val draft = single ?: batch?.preview(uri)
+        history = EditHistory(draft ?: Draft(design = state.value.design))
+        mutableState.update {
+            it.copy(photo = uri, batch = batch?.photos.orEmpty(), batchSource = batch?.source,
+                draft = history.current, readingPhoto = draft == null, canUndo = false, canRedo = false, notice = null)
+        }
+        if (draft != null || batch == null) return
+        detailsJob = viewModelScope.launch {
+            val details = withContext(Dispatchers.IO) {
+                try {
+                    readPhotoDetails(uri)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    StampDetails.now().copy(batchTimeSource = BatchTimeSource.IMPORT)
+                }
+            }
+            history = EditHistory(batch.initialize(uri, details))
+            mutableState.update { it.copy(draft = history.current, readingPhoto = false) }
+        }
     }
 
     fun action(event: EditorAction) {
         if (event == EditorAction.Finish) return history.finish()
-        if (state.value.busy) return
+        if (!state.value.canSwitchPhoto) return
+        if (state.value.readingPhoto && event !is EditorAction.ShowPhoto) return
+        if (batchDrafts != null && !requestBatchAccess()) return
         val draft = history.current
         when (event) {
+            is EditorAction.ShowPhoto -> {
+                if (event.uri in state.value.batch && event.uri != state.value.photo) showPhoto(event.uri)
+                return
+            }
+            is EditorAction.ApplyToAll -> {
+                val batch = batchDrafts ?: return
+                val current = requireNotNull(state.value.photo)
+                if (event.enabled == state.value.applyToAll) return
+                val restoreOwnStamp = !event.enabled && current != batch.source
+                batch.link(if (event.enabled) current else null)
+                if (restoreOwnStamp) return showPhoto(current)
+                history.finish()
+                return mutableState.update { it.copy(batchSource = batch.source) }
+            }
+            EditorAction.CopyStyleToAll -> {
+                val batch = batchDrafts ?: return
+                if (state.value.applyToAll) return
+                batch.applyDesign(draft.design)
+                return notice(SaveNotice.STYLE_COPIED)
+            }
             is EditorAction.Crop -> history.record(draft.copy(crop = event.value))
             is EditorAction.UsePlace -> history.record(draft.withDetails(event.place.applyTo(draft.details)))
             is EditorAction.UseDevice -> history.record(draft.withDetails(draft.details.copy(
@@ -221,9 +307,9 @@ class EditorViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: MapRateLimited) {
-                notice(SaveNotice.MAP_LIMIT)
+                if (isActive) notice(SaveNotice.MAP_LIMIT)
             } catch (_: Exception) {
-                notice(SaveNotice.MAP_FAILED)
+                if (isActive) notice(SaveNotice.MAP_FAILED)
             } finally {
                 if (kotlinx.coroutines.currentCoroutineContext()[Job] == mapJob) {
                     mutableState.update { it.copy(loadingMap = false) }
@@ -233,6 +319,7 @@ class EditorViewModel(
     }
 
     private fun publishDraft() {
+        batchDrafts?.update(requireNotNull(state.value.photo), history.current)
         mutableState.update { it.copy(draft = history.current, canUndo = history.canUndo, canRedo = history.canRedo) }
     }
 
@@ -271,6 +358,7 @@ class EditorViewModel(
         val snapshot = state.value
         val photo = snapshot.photo ?: return
         if (snapshot.busy || snapshot.loadingMap || !snapshot.details.canSave) return
+        if (batchDrafts != null && !requestBatchAccess()) return
         mutableState.update { it.copy(saving = true, notice = null) }
         viewModelScope.launch {
             val notice = try {

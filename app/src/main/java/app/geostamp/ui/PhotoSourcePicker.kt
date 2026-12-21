@@ -30,6 +30,7 @@ import java.io.File
 @Composable
 fun PhotoSourcePicker(
     onGallery: () -> Unit,
+    onBatch: () -> Unit,
     onCapture: (Uri, Long) -> Unit,
     content: @Composable (() -> Unit) -> Unit,
 ) {
@@ -53,7 +54,7 @@ fun PhotoSourcePicker(
     if (choosing) {
         AlertDialog(
             onDismissRequest = { choosing = false },
-            title = { Text(stringResource(R.string.choose_photo)) },
+            title = { Text(stringResource(R.string.photo_source)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (denied) Text(stringResource(R.string.camera_denied), color = MaterialTheme.colorScheme.error)
@@ -67,6 +68,9 @@ fun PhotoSourcePicker(
                     ) { Text(stringResource(R.string.take_photo)) }
                     OutlinedButton(onClick = { choosing = false; onGallery() }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.gallery))
+                    }
+                    FilledTonalButton(onClick = { choosing = false; onBatch() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.batch_photos))
                     }
                 }
             },

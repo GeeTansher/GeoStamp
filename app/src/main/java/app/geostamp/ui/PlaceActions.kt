@@ -27,10 +27,11 @@ import app.geostamp.location.hasPermission
 @Composable
 fun PlaceActions(state: EditorState, onAction: (EditorAction) -> Unit) {
     val context = LocalContext.current
-    var locating by remember(state.photo, state.details.latitude, state.details.longitude, state.details.showCoordinates) {
+    val owner = state.batchSource ?: state.photo
+    var locating by remember(owner, state.details.latitude, state.details.longitude, state.details.showCoordinates) {
         mutableStateOf(false)
     }
-    var error by remember { mutableIntStateOf(0) }
+    var error by remember(owner) { mutableIntStateOf(0) }
     var open by rememberSaveable { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { permissions ->
         if (permissions.values.any { it }) locating = true else error = R.string.location_denied

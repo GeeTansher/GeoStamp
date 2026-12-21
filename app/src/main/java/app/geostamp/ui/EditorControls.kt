@@ -27,6 +27,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.geostamp.R
+import app.geostamp.editor.BatchTimeSource
+import app.geostamp.editor.CoordinateSource
 import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorState
 import app.geostamp.editor.PhotoSource
@@ -74,10 +76,12 @@ fun EditorControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickL
             ) {
                 when (tab) {
                     0 -> {
-                        Text(stringResource(when (details.photoSource) {
-                            PhotoSource.GALLERY -> R.string.photo_gallery
-                            PhotoSource.CAMERA -> R.string.photo_camera
-                            PhotoSource.CAMERA_EDITED -> R.string.photo_edited
+                        Text(stringResource(when {
+                            state.applyToAll -> R.string.batch_linked
+                            state.batch.isNotEmpty() -> R.string.batch_individual
+                            details.photoSource == PhotoSource.CAMERA -> R.string.photo_camera
+                            details.photoSource == PhotoSource.CAMERA_EDITED -> R.string.photo_edited
+                            else -> R.string.photo_gallery
                         }), style = MaterialTheme.typography.bodySmall)
                         OutlinedTextField(
                             value = details.title,
@@ -146,7 +150,8 @@ internal fun LocationControls(details: StampDetails, onEdit: (StampDetails) -> U
             }
         }
     } else {
-        Text(stringResource(R.string.hidden_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val hint = if (details.coordinateSource == CoordinateSource.PHOTO) R.string.photo_gps_hint else R.string.hidden_hint
+        Text(stringResource(hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -172,6 +177,10 @@ private fun DateTimeControls(details: StampDetails, onEdit: (StampDetails) -> Un
     val context = LocalContext.current
     val time = details.dateTime
     var showZones by rememberSaveable { mutableStateOf(false) }
+    details.batchTimeSource?.let {
+        Text(stringResource(if (it == BatchTimeSource.PHOTO) R.string.batch_photo_time else R.string.batch_default_time),
+            style = MaterialTheme.typography.bodySmall)
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         ValueCard(R.string.date, time.format(DateTimeFormatter.ofPattern("dd MMM uuuu", Locale.ENGLISH)), Modifier.weight(1.4f)) {
             DatePickerDialog(context, { _, year, month, day ->

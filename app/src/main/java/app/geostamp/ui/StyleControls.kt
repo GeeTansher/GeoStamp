@@ -43,6 +43,13 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
     }
     val finish = { onAction(EditorAction.Finish) }
     Choices(R.array.style_sections, section) { section = it }
+    if (state.batch.isNotEmpty() && !state.applyToAll) {
+        OutlinedButton(
+            onClick = { onAction(EditorAction.CopyStyleToAll) },
+            enabled = !state.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.copy_style_to_all)) }
+    }
     when (section) {
         0 -> {
             Choices(R.array.templates, style.template.ordinal) {

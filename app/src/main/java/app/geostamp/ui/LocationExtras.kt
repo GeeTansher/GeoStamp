@@ -24,6 +24,7 @@ fun LocationExtras(state: EditorState, onAction: (EditorAction) -> Unit) {
             CoordinateSource.MANUAL -> R.string.location_manual
             CoordinateSource.SAVED -> R.string.location_saved
             CoordinateSource.DEVICE -> R.string.location_device
+            CoordinateSource.PHOTO -> R.string.location_photo
         }), style = MaterialTheme.typography.bodySmall)
         val existing = state.places.any { it.name.equals(details.title.trim(), ignoreCase = true) }
         if (details.title.isBlank()) {

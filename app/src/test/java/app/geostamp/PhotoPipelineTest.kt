@@ -18,12 +18,16 @@ import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.BroadcastFrameClock
+import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.ViewModelProvider
 import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorViewModel
+import app.geostamp.editor.SaveNotice
 import app.geostamp.editor.StampDetails
 import app.geostamp.location.LocationMedia
 import app.geostamp.location.qrCode
@@ -42,6 +46,10 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -91,6 +99,47 @@ class PhotoPipelineTest {
             assertEquals(StampPosition(), editor.state.value.design.position)
             editor.action(EditorAction.Redo)
             assertEquals(restored.design, editor.state.value.design)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun savingAfterRotationUsesSelectedPhotoAndCropWithAnotherPhotosStamp() {
+        fun photo(name: String, width: Int, color: Int): Uri {
+            val file = folder.newFile(name)
+            val image = Bitmap.createBitmap(width, 900, Bitmap.Config.ARGB_8888)
+            image.eraseColor(color)
+            file.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            image.recycle()
+            return Uri.fromFile(file)
+        }
+        val first = photo("first.jpg", 1600, Color.WHITE)
+        val second = photo("second.jpg", 600, Color.BLUE)
+        val gallery = registerGallery()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            val editor = ViewModelProvider(controller.get())[EditorViewModel::class.java]
+            editor.selectBatch(listOf(first, second))
+            editor.awaitReady()
+            editor.action(EditorAction.Crop(PhotoCrop(0f, 0f, 0.75f, 1f)))
+            editor.action(EditorAction.ShowPhoto(second))
+            editor.awaitReady()
+            editor.action(EditorAction.Details(details.copy(showCoordinates = true)))
+            editor.action(EditorAction.ToggleQr)
+            editor.action(EditorAction.ApplyToAll(true))
+            editor.action(EditorAction.ShowPhoto(first))
+            controller.recreate()
+            val restored = ViewModelProvider(controller.get())[EditorViewModel::class.java]
+            assertEquals(second, restored.state.value.batchSource)
+            restored.save()
+            restored.awaitReady()
+            assertEquals(SaveNotice.GALLERY, restored.state.value.notice)
+            assertEquals(listOf(1, 0), gallery.pending)
+            val copy = BitmapFactory.decodeFile(gallery.output.path)
+            assertEquals(1200, copy.width)
+            assertEquals(900, copy.height)
+            assertEquals(Color.WHITE, copy.getPixel(5, 5))
+            assertEquals("https://www.google.com/maps/search/?api=1&query=29.39%2C79.45", readQr(copy, copy.pixels()))
         } finally {
             controller.pause().stop().destroy()
         }
@@ -178,6 +227,8 @@ class PhotoPipelineTest {
         val original = file.readBytes()
         val source = Uri.fromFile(file)
         val decoder = PhotoDecoder(resolver)
+        val thumbnail = decoder.thumbnail(source)
+        assertTrue(thumbnail.height <= 192 && thumbnail.height == thumbnail.width * 2)
         val preview = decoder.preview(source)
         assertEquals(800, preview.width)
         assertEquals(1600, preview.height)
@@ -255,13 +306,24 @@ class PhotoPipelineTest {
 
     @Test fun cropHandlesResizeAndMoveButKeepLogosSquare() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        // Drive this composition's frames independently of earlier Robolectric activities.
+        val frames = BroadcastFrameClock()
+        val scope = CoroutineScope(Dispatchers.Main.immediate + frames)
+        val recomposer = Recomposer(scope.coroutineContext)
+        scope.launch { recomposer.runRecomposeAndApplyChanges() }
         try {
             val activity = controller.get()
             val image = Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888)
             val selection = mutableStateOf(PhotoCrop.Full)
             val square = mutableStateOf(false)
-            fun renderFrame() = shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS)
-            activity.setContent {
+            val main = shadowOf(Looper.getMainLooper())
+            fun renderFrame() {
+                Snapshot.sendApplyNotifications()
+                main.idleFor(16, TimeUnit.MILLISECONDS)
+                frames.sendFrame(SystemClock.elapsedRealtimeNanos())
+                main.idle()
+            }
+            activity.setContent(parent = recomposer) {
                 CropCanvas(image, square.value, selection.value, Modifier.fillMaxSize()) { selection.value = it }
             }
             val view = activity.findViewById<View>(android.R.id.content)
@@ -288,6 +350,7 @@ class PhotoPipelineTest {
             square.value = true
             renderFrame()
             drag(-1f, -1f, 0.6f, 0.2f)
+            assertEquals(0.20f, selection.value.left, 0.01f)
             assertEquals(selection.value.left, selection.value.top, 0.01f)
             val width = 1f - selection.value.left
             assertTrue(width < 1f)
@@ -296,6 +359,7 @@ class PhotoPipelineTest {
             assertEquals(width, selection.value.right, 0.01f)
         } finally {
             controller.pause().stop().destroy()
+            scope.cancel()
         }
     }
 
@@ -459,11 +523,18 @@ class PhotoPipelineTest {
         val exporter = PhotoExporter(resolver, PhotoDecoder(resolver), defaultLogo)
         runBlocking { exporter.save(Uri.fromFile(source), text, null) }
         val result = BitmapFactory.decodeFile(gallery.output.path)
-        val pixels = IntArray(result.width * result.height)
-        result.getPixels(pixels, 0, result.width, 0, 0, result.width, result.height)
-        val scan = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(result.width, result.height, pixels)))
-        assertEquals("https://www.google.com/maps/search/?api=1&query=29.39%2C-79.45", QRCodeReader().decode(scan).text)
+        val pixels = result.pixels()
+        assertEquals("https://www.google.com/maps/search/?api=1&query=29.39%2C-79.45", readQr(result, pixels))
         assertTrue(pixels.count { Color.green(it) > 240 && Color.blue(it) > 240 && Color.red(it) < 20 } > 5000)
+    }
+
+    private fun Bitmap.pixels() = IntArray(width * height).also {
+        getPixels(it, 0, width, 0, 0, width, height)
+    }
+
+    private fun readQr(result: Bitmap, pixels: IntArray): String {
+        val scan = BinaryBitmap(HybridBinarizer(RGBLuminanceSource(result.width, result.height, pixels)))
+        return QRCodeReader().decode(scan).text
     }
 
     @Test fun failedWriteRemovesPendingEntry() {
