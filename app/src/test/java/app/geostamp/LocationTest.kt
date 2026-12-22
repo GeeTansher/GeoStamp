@@ -13,6 +13,7 @@ import androidx.room.Room
 import app.geostamp.editor.*
 import app.geostamp.location.*
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -103,6 +104,35 @@ class LocationTest {
         maps().load(point.copy(longitude = "-79.45"))
         assertEquals(2, requests.size)
         assertThrows(IllegalArgumentException::class.java) { maps().load(Point("90", "0")) }
+    }
+
+    @Test fun placeNameIsChosenByTheUserNotTheStampTitle() {
+        val untitled = details.copy(title = "")
+        assertEquals("Home base", Place.from(untitled, " Home base ").name)
+        assertEquals("Mall Road", Place.from(untitled, "Home base").address)
+        assertEquals("Nainital", Place.from(details).name)
+        assertThrows(IllegalArgumentException::class.java) { Place.from(untitled) }
+        assertThrows(IllegalArgumentException::class.java) { Place.from(details, "x".repeat(Place.NAME_LIMIT + 1)) }
+        assertThrows(IllegalArgumentException::class.java) { Place.from(details.copy(showCoordinates = false), "Hidden") }
+    }
+
+    @Test fun mapCacheDropsExpiredFilesAndKeepsOnlyTheNewest() {
+        val bytes = ByteArrayOutputStream().also {
+            Bitmap.createBitmap(384, 384, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val cache = File(folder.root, "static-maps").apply { mkdirs() }
+        val now = System.currentTimeMillis()
+        fun cached(name: String, age: Long) = File(cache, "$name.png").apply {
+            writeBytes(bytes)
+            setLastModified(now - age)
+        }
+        val expired = cached("expired", 31L * 86400000)
+        val recent = (1..70).map { cached("recent-$it", it * 1000L) }
+        StaticMaps(folder.root) { bytes }.load(requireNotNull(details.point))
+        assertFalse(expired.exists())
+        assertEquals(64, cache.listFiles().orEmpty().size)
+        assertTrue(recent.first().exists())
+        assertFalse(recent.last().exists())
     }
 
     @Test fun changingOrHidingCoordinatesCannotExportStaleMedia() {

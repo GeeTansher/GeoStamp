@@ -38,6 +38,7 @@ import app.geostamp.photo.PhotoCrop
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.stamp.StampDesign
 import app.geostamp.stamp.StampLayout
+import app.geostamp.stamp.StampTypefaces
 import app.geostamp.stamp.geoStampLogo
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -79,10 +80,13 @@ fun PhotoPreview(
 ) {
     val resources = LocalResources.current
     val defaultLogo = remember(resources) { resources.geoStampLogo() }
+    val typefaces = remember(resources) { StampTypefaces.bundled(resources.assets) }
     val description = stringResource(R.string.photo_preview_description)
     val source = remember(image, crop) { crop.pixels(image.width, image.height) }
-    val layout = remember(source, defaultLogo, text, design.style, design.logo, design.customFont) {
-        StampLayout(text, defaultLogo, source.width().toFloat() / source.height(), design.style, design.logo, design.customFont)
+    val layout = remember(source, defaultLogo, text, design.style, design.logo, design.customFont, typefaces) {
+        StampLayout(
+            text, defaultLogo, source.width().toFloat() / source.height(), design.style, design.logo, design.customFont, typefaces,
+        )
     }
     val paint = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
     val position = design.position

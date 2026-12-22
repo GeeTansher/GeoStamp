@@ -76,9 +76,7 @@ internal fun ExportButton(
             title = { Text(stringResource(R.string.export)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val source = state.batchSource
-                    Text(if (source == null) stringResource(R.string.export_individual)
-                        else stringResource(R.string.export_shared, state.batch.indexOf(source) + 1))
+                    Text(stringResource(R.string.export_individual))
                     Button(onClick = { menu = false; saveBatch(false) }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.save_all, count))
                     }

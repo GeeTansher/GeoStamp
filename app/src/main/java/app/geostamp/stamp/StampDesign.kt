@@ -3,7 +3,7 @@ package app.geostamp.stamp
 import android.graphics.Bitmap
 
 enum class StampTemplate { CLASSIC, CARD, SIMPLE }
-enum class StampFont { SANS, SERIF, MONO }
+enum class StampFont(val asset: String) { SANS("poppins"), SERIF("ptserif"), MONO("spacemono") }
 enum class StampPalette(val background: Int, val text: Int, val accent: Int) {
     INK(0xFF101314.toInt(), 0xFFFFFFFF.toInt(), 0xFFE1FFAB.toInt()),
     FOREST(0xFF083C32.toInt(), 0xFFFFFFFF.toInt(), 0xFFE1FFAB.toInt()),

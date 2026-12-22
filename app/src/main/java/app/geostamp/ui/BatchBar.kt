@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -45,22 +44,17 @@ internal fun BatchBar(state: EditorState, onAction: (EditorAction) -> Unit, thum
         PhotoStrip(photos, current, thumbnail, Modifier.weight(1f), state.canSwitchPhoto) { index ->
             onAction(EditorAction.ShowPhoto(photos[index]))
         }
-        Row(
-            Modifier.heightIn(min = 52.dp).clip(shape)
-                .background(if (state.applyToAll) colors.primaryContainer else colors.surfaceVariant)
-                .toggleable(state.applyToAll, enabled = !state.busy, role = Role.Checkbox) {
-                    focus.clearFocus()
-                    onAction(EditorAction.ApplyToAll(it))
-                }.padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        FilledTonalButton(
+            onClick = {
+                focus.clearFocus()
+                onAction(EditorAction.ApplyToAll)
+            },
+            enabled = !state.busy,
+            modifier = Modifier.heightIn(min = 52.dp),
+            shape = shape,
+            contentPadding = PaddingValues(horizontal = 12.dp),
         ) {
-            Checkbox(checked = state.applyToAll, onCheckedChange = null, enabled = !state.busy)
-            Column {
-                Text(stringResource(R.string.apply_to_all), style = MaterialTheme.typography.labelLarge)
-                val source = photos.indexOf(state.batchSource ?: state.photo) + 1
-                Text(stringResource(R.string.from_photo, source), style = MaterialTheme.typography.bodySmall)
-            }
+            Text(stringResource(R.string.apply_to_all), style = MaterialTheme.typography.labelLarge)
         }
     }
 }

@@ -14,16 +14,27 @@ class MapRateLimited : IOException()
 class StaticMaps(cacheDir: File, private val download: (String) -> ByteArray) {
     private val folder = File(cacheDir, "static-maps")
 
-    fun load(point: Point): Bitmap {
+    // The map this point would use if it is still cached; never touches the network.
+    fun cached(point: Point): Bitmap? {
+        val file = File(folder, "${cacheId(parameters(point))}.png")
+        if (!file.isFile || System.currentTimeMillis() - file.lastModified() !in 0..MAX_AGE) return null
+        return BitmapFactory.decodeFile(file.path)?.takeIf { it.width == 384 && it.height == 384 }
+    }
+
+    private fun parameters(point: Point): String {
         val lat = point.latitude.toBigDecimal().stripTrailingZeros().toPlainString()
         val lon = point.longitude.toBigDecimal().stripTrailingZeros().toPlainString()
         require(lat.toDouble() in -85.05..85.05 && lon.toDouble() in -180.0..180.0)
-        val params = """{"lat":$lat,"lon":$lon}"""
-        val id = MessageDigest.getInstance("SHA-256").digest("v1:$params".toByteArray()).joinToString("") { "%02x".format(it) }
-        val file = File(folder, "$id.png")
-        if (file.isFile && System.currentTimeMillis() - file.lastModified() in 0..30L * 86400000) {
-            BitmapFactory.decodeFile(file.path)?.takeIf { it.width == 384 && it.height == 384 }?.let { return it }
-        }
+        return """{"lat":$lat,"lon":$lon}"""
+    }
+
+    private fun cacheId(params: String) =
+        MessageDigest.getInstance("SHA-256").digest("v1:$params".toByteArray()).joinToString("") { "%02x".format(it) }
+
+    fun load(point: Point): Bitmap {
+        cached(point)?.let { return it }
+        val params = parameters(point)
+        val file = File(folder, "${cacheId(params)}.png")
         val bytes = download(params)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -32,7 +43,10 @@ class StaticMaps(cacheDir: File, private val download: (String) -> ByteArray) {
         try {
             folder.mkdirs()
             file.writeBytes(bytes)
-            folder.listFiles()?.sortedByDescending { it.lastModified() }?.drop(64)?.forEach { it.delete() }
+            val now = System.currentTimeMillis()
+            val files = folder.listFiles().orEmpty()
+            files.filter { now - it.lastModified() > MAX_AGE }.forEach { it.delete() }
+            files.filter { it.exists() }.sortedByDescending { it.lastModified() }.drop(MAX_FILES).forEach { it.delete() }
         } catch (_: IOException) {
             file.delete()
         }
@@ -40,6 +54,9 @@ class StaticMaps(cacheDir: File, private val download: (String) -> ByteArray) {
     }
 
     companion object {
+        private const val MAX_AGE = 30L * 86400000
+        private const val MAX_FILES = 64
+
         fun worker(cacheDir: File, origin: String) = StaticMaps(cacheDir) { params ->
             require(origin.startsWith("https://"))
             val url = URL("$origin/v1/map")

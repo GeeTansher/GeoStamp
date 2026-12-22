@@ -1,5 +1,7 @@
 package app.geostamp
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -17,14 +19,18 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.geostamp.access.FeatureAccess
 import app.geostamp.editor.EditorViewModel
+import app.geostamp.editor.Point
 import app.geostamp.location.PlacesDatabase
 import app.geostamp.location.StaticMaps
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.photo.photoDetails
+import app.geostamp.project.ProjectHooks
+import app.geostamp.project.ProjectStore
 import app.geostamp.report.PhotoReport
 import app.geostamp.stamp.ImportedFont
 import app.geostamp.stamp.PresetStore
+import app.geostamp.stamp.StampTypefaces
 import app.geostamp.stamp.geoStampLogo
 import app.geostamp.ui.EditorScreen
 import app.geostamp.ui.PhotoSourcePicker
@@ -36,10 +42,24 @@ class MainActivity : ComponentActivity() {
         viewModelFactory {
             initializer {
                 val app = application
-                val exporter = PhotoExporter(app.contentResolver, decoder, app.resources.geoStampLogo())
+                val exporter = PhotoExporter(
+                    app.contentResolver, decoder, app.resources.geoStampLogo(), StampTypefaces.bundled(app.assets),
+                )
+                val maps = StaticMaps.worker(app.cacheDir, BuildConfig.MAP_ORIGIN)
+                val projects = ProjectStore(app.filesDir, object : ProjectHooks {
+                    override fun thumbnail(uri: Uri) = decoder.thumbnail(uri)
+
+                    override fun keepAccess(uri: Uri) {
+                        runCatching {
+                            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                    }
+
+                    override fun cachedMap(point: Point) = maps.cached(point)
+                })
                 EditorViewModel(
                     createSavedStateHandle(), exporter, PresetStore(app.filesDir),
-                    PlacesDatabase.get(app).places(), StaticMaps.worker(app.cacheDir, BuildConfig.MAP_ORIGIN),
+                    PlacesDatabase.get(app).places(), projects, maps,
                     access = FeatureAccess { BuildConfig.DEBUG },
                     reports = PhotoReport(app, decoder),
                     readPhotoDetails = app.contentResolver::photoDetails,
@@ -48,6 +68,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        editor.flushProject()
+        super.onStop()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

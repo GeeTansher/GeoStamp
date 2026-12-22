@@ -4,12 +4,18 @@ import android.content.res.Configuration
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -25,9 +31,18 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.geostamp.R
+import app.geostamp.editor.EditorAction
+import app.geostamp.editor.EditorState
 
 @Composable
-internal fun Welcome(onPick: (PhotoRequest) -> Unit) {
+internal fun Welcome(state: EditorState, onPick: (PhotoRequest) -> Unit, onAction: (EditorAction) -> Unit) {
+    var library by rememberSaveable { mutableStateOf<Library?>(null) }
+    var help by rememberSaveable { mutableStateOf(false) }
+    library?.let { LibraryDialog(it, state, onAction, onPick) { library = null } }
+    if (help) HelpDialog { help = false }
+    val actions: @Composable (Modifier) -> Unit = { modifier ->
+        PhotoActions(state, onPick, onAction, { library = it }, modifier)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
         val content = Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp)
         if (maxWidth >= 540.dp && maxWidth > maxHeight) {
@@ -35,8 +50,8 @@ internal fun Welcome(onPick: (PhotoRequest) -> Unit) {
                 Modifier.widthIn(max = 920.dp).fillMaxWidth().then(content),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                WelcomeHeader(Modifier.weight(1f).heightIn(min = 260.dp))
-                PhotoActions(onPick, Modifier.weight(1.1f).align(Alignment.CenterVertically))
+                WelcomeHeader({ help = true }, Modifier.weight(1f).heightIn(min = 260.dp))
+                actions(Modifier.weight(1.1f).align(Alignment.CenterVertically))
             }
         } else {
             val headerHeight = if (maxHeight < 520.dp) 176.dp else (maxHeight * 0.4f).coerceAtMost(304.dp)
@@ -44,20 +59,27 @@ internal fun Welcome(onPick: (PhotoRequest) -> Unit) {
                 Modifier.widthIn(max = 460.dp).fillMaxWidth().then(content),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                WelcomeHeader(Modifier.fillMaxWidth().heightIn(min = headerHeight))
-                PhotoActions(onPick, Modifier.fillMaxWidth())
+                WelcomeHeader({ help = true }, Modifier.fillMaxWidth().heightIn(min = headerHeight))
+                actions(Modifier.fillMaxWidth())
             }
         }
     }
 }
 
 @Composable
-private fun WelcomeHeader(modifier: Modifier) {
+private fun WelcomeHeader(onHelp: () -> Unit, modifier: Modifier) {
     Box(modifier.clip(RoundedCornerShape(20.dp)), contentAlignment = Alignment.BottomStart) {
         Image(
             painterResource(R.drawable.topography), contentDescription = null,
             modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0.4f, -1f),
         )
+        IconButton(
+            onClick = onHelp,
+            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(48.dp)
+                .background(Color.Black.copy(alpha = 0.35f), CircleShape),
+        ) {
+            Icon(painterResource(R.drawable.ic_help), stringResource(R.string.help), tint = Color.White)
+        }
         val markerSpace = 88.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
         Column(Modifier.padding(start = 22.dp, end = 22.dp, top = markerSpace, bottom = 22.dp)) {
             Text(
@@ -73,8 +95,17 @@ private fun WelcomeHeader(modifier: Modifier) {
 }
 
 @Composable
-private fun PhotoActions(onPick: (PhotoRequest) -> Unit, modifier: Modifier) {
+private fun PhotoActions(
+    state: EditorState,
+    onPick: (PhotoRequest) -> Unit,
+    onAction: (EditorAction) -> Unit,
+    onLibrary: (Library) -> Unit,
+    modifier: Modifier,
+) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val pending = state.pending
+        if (pending != null) PendingBanner(pending) { onAction(EditorAction.CancelQueued) }
+        else ContinueCard(state, onAction) { onLibrary(Library.PROJECTS) }
         SourceButton(R.drawable.ic_gallery, stringResource(R.string.gallery), primary = true) {
             onPick(PhotoRequest.GALLERY)
         }
@@ -83,6 +114,14 @@ private fun PhotoActions(onPick: (PhotoRequest) -> Unit, modifier: Modifier) {
         }
         SourceButton(R.drawable.ic_stack, stringResource(R.string.batch_photos), hint = stringResource(R.string.batch_hint)) {
             onPick(PhotoRequest.BATCH)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LibraryButton(stringResource(R.string.locations_button, state.places.size), Modifier.weight(1f)) {
+                onLibrary(Library.LOCATIONS)
+            }
+            LibraryButton(stringResource(R.string.presets_button, state.presets.size), Modifier.weight(1f)) {
+                onLibrary(Library.PRESETS)
+            }
         }
         Row(
             Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp),
@@ -130,6 +169,6 @@ private fun SourceButton(
 @Composable
 private fun GeoStampHome() {
     GeoStampTheme {
-        Surface(Modifier.fillMaxSize()) { Welcome {} }
+        Surface(Modifier.fillMaxSize()) { Welcome(EditorState(), {}, {}) }
     }
 }

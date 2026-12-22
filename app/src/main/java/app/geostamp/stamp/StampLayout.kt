@@ -20,6 +20,7 @@ class StampLayout(
     private val style: StampStyle = StampStyle(),
     logo: Bitmap? = null,
     private val customFont: ImportedFont? = null,
+    private val typefaces: StampTypefaces = StampTypefaces.Platform,
 ) {
     private val width = 1080f * aspect.coerceIn(1f, 1.8f)
     private val height = width / aspect
@@ -111,12 +112,8 @@ class StampLayout(
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size * this@StampLayout.style.textScale
             color = this@StampLayout.style.palette.text
-            val family = customFont?.face ?: when (this@StampLayout.style.font) {
-                StampFont.SANS -> Typeface.SANS_SERIF
-                StampFont.SERIF -> Typeface.SERIF
-                StampFont.MONO -> Typeface.MONOSPACE
-            }
-            typeface = Typeface.create(family, if (bold) Typeface.BOLD else Typeface.NORMAL)
+            typeface = customFont?.face?.let { Typeface.create(it, if (bold) Typeface.BOLD else Typeface.NORMAL) }
+                ?: typefaces.face(this@StampLayout.style.font, bold)
         }
         return StaticLayout.Builder.obtain(value, 0, value.length, paint, contentWidth).build()
     }

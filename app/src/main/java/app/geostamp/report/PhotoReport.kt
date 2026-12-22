@@ -20,6 +20,7 @@ import app.geostamp.editor.Draft
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.drawStamp
 import app.geostamp.photo.writeNewDocument
+import app.geostamp.stamp.StampTypefaces
 import app.geostamp.stamp.geoStampLogo
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +51,7 @@ internal class InvalidReport : IllegalArgumentException()
 
 class PhotoReport(private val app: Context, private val decoder: PhotoDecoder) {
     private val logo by lazy { app.resources.geoStampLogo() }
+    private val typefaces by lazy { StampTypefaces.bundled(app.assets) }
     private val ink = 0xFF103A33.toInt()
     private val green = 0xFF10594D.toInt()
     private val muted = 0xFF48665F.toInt()
@@ -172,7 +174,7 @@ class PhotoReport(private val app: Context, private val decoder: PhotoDecoder) {
         val draft = photo.draft
         val image = decoder.report(photo.uri, draft.crop)
         try {
-            image.drawStamp(draft.stamp(), draft.design, logo)
+            image.drawStamp(draft.stamp(), draft.design, logo, typefaces)
             draw(image)
         } finally {
             image.recycle()

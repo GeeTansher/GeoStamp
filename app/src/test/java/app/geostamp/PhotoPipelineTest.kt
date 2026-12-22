@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -127,11 +128,11 @@ class PhotoPipelineTest {
             editor.awaitReady()
             editor.action(EditorAction.Details(details.copy(showCoordinates = true)))
             editor.action(EditorAction.ToggleQr)
-            editor.action(EditorAction.ApplyToAll(true))
+            editor.action(EditorAction.ApplyToAll)
             editor.action(EditorAction.ShowPhoto(first))
             controller.recreate()
             val restored = ViewModelProvider(controller.get())[EditorViewModel::class.java]
-            assertEquals(second, restored.state.value.batchSource)
+            assertEquals(first, restored.state.value.photo)
             restored.save()
             restored.awaitReady()
             assertEquals(SaveNotice.GALLERY, restored.state.value.notice)
@@ -165,7 +166,7 @@ class PhotoPipelineTest {
             editor.action(EditorAction.Crop(PhotoCrop(0f, 0f, 0.5f, 1f)))
             editor.action(EditorAction.ShowPhoto(photos[1]))
             editor.awaitReady()
-            editor.action(EditorAction.ApplyToAll(true))
+            editor.action(EditorAction.ApplyToAll)
             editor.action(EditorAction.SaveBatch())
             assertEquals(0, editor.state.value.progress?.index)
             editor.action(EditorAction.StopBatch)
@@ -214,7 +215,7 @@ class PhotoPipelineTest {
             val half = minOf(cx, cy)
             assertTrue(half > 0f)
             val photo = RectF(cx - half, cy - half, cx + half, cy + half)
-            val layout = StampLayout(text, defaultLogo, 1f)
+            val layout = StampLayout(text, defaultLogo, 1f, typefaces = StampTypefaces.bundled(activity.assets))
             val card = layout.bounds(photo)
             fun drag(x: Float, y: Float) {
                 val time = SystemClock.uptimeMillis()
@@ -489,6 +490,30 @@ class PhotoPipelineTest {
                 assertTrue(placed.contains(placed.bounds.centerX(), placed.bounds.centerY(), 0f))
                 if (angle == 45f) assertFalse(placed.contains(placed.bounds.left, placed.bounds.top, 0f))
             }
+        }
+    }
+
+    @Test fun newLinesInTheNoteArePrintedAsTypedAndMakeTheStampTaller() {
+        val visible = details.copy(showCoordinates = false, title = "Nainital")
+        val photo = RectF(0f, 0f, 1080f, 1920f)
+        fun height(note: String) = StampLayout(visible.copy(note = note).stamp(), defaultLogo, 1080f / 1920,
+            StampStyle(showBadge = false)).bounds(photo).height()
+        val lines = "Mall Road\nNainital\nUttarakhand"
+        assertTrue(height(lines) > height("Mall Road"))
+        assertEquals(height(lines), height(lines.replace("\n", "\r\n")), 0.01f)
+    }
+
+    @Test fun bundledFontsAreDistinctForSansSerifAndMono() {
+        val bundled = StampTypefaces.bundled(RuntimeEnvironment.getApplication().assets)
+        fun width(faces: StampTypefaces, font: StampFont) = Paint().apply {
+            typeface = faces.face(font, false)
+            textSize = 100f
+        }.measureText("Nainital 29.39, 79.45 Wmi")
+        assertEquals(StampFont.entries.size, StampFont.entries.map { width(bundled, it) }.toSet().size)
+        // A fallback to the phone's own fonts would measure like the Platform faces.
+        StampFont.entries.forEach {
+            assertNotEquals(width(StampTypefaces.Platform, it), width(bundled, it), 0.01f)
+            assertNotEquals(bundled.face(it, false), bundled.face(it, true))
         }
     }
 

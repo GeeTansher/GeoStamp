@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview as ComposePreview
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
@@ -52,7 +53,9 @@ fun EditorScreen(
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     state.notice?.let { notice ->
-        val message = stringResource(
+        val message = if (notice == SaveNotice.PROJECT_LIMIT) {
+            stringResource(R.string.project_limit, state.projectLimit ?: 0)
+        } else stringResource(
             when (notice) {
                 SaveNotice.GALLERY -> R.string.saved_gallery
                 SaveNotice.DOCUMENT -> R.string.saved_document
@@ -66,10 +69,17 @@ fun EditorScreen(
                 SaveNotice.PRESET_SAVED -> R.string.preset_saved
                 SaveNotice.PLACE_SAVED -> R.string.place_saved
                 SaveNotice.PLACE_FAILED -> R.string.place_failed
+                SaveNotice.PLACE_EXISTS -> R.string.place_exists
                 SaveNotice.MAP_FAILED -> R.string.map_failed
                 SaveNotice.MAP_LIMIT -> R.string.map_limit
                 SaveNotice.STYLE_COPIED -> R.string.style_copied
+                SaveNotice.APPLIED_ALL -> R.string.applied_all
+                SaveNotice.SAVED_ITEM_APPLIED -> R.string.saved_item_applied
                 SaveNotice.BATCH_PREMIUM -> R.string.batch_premium
+                SaveNotice.PROJECT_LIMIT -> R.string.project_limit
+                SaveNotice.PROJECT_FAILED -> R.string.project_failed
+                SaveNotice.PROJECT_UNREADABLE -> R.string.project_unreadable
+                SaveNotice.MAPS_REFETCH -> R.string.maps_refetch
             },
         )
         val saved = state.savedCopy
@@ -103,9 +113,12 @@ fun EditorScreen(
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
             if (state.photo == null) {
-                Welcome(onPick)
+                Welcome(state, onPick, onAction)
             } else {
-                val preview = key(state.photo) { loadPreview(state.photo, decoder) }
+                val preview = key(state.photo, state.attempt) { loadPreview(state.photo, decoder) }
+                if (preview is Preview.Error) {
+                    LaunchedEffect(state.photo, state.attempt) { onAction(EditorAction.PhotoUnavailable) }
+                }
                 var logoUri by rememberSaveable(state.photo) { mutableStateOf<Uri?>(null) }
                 val picker = rememberLauncherForActivityResult(PickVisualMedia()) { logoUri = it }
                 Editor(state, if (state.readingPhoto) Preview.Loading else preview, { onPick(PhotoRequest.MENU) }, {
@@ -153,9 +166,31 @@ private fun Editor(
 ) {
     var collapsed by rememberSaveable { mutableStateOf(initiallyCollapsed) }
     var cropping by rememberSaveable(state.photo) { mutableStateOf(false) }
+    var leaving by rememberSaveable { mutableStateOf(false) }
     val controls = rememberSaveableStateHolder()
     val focus = LocalFocusManager.current
+    val goHome: () -> Unit = {
+        focus.clearFocus()
+        when {
+            !state.canSwitchPhoto -> Unit
+            state.edited && !state.projectKept -> leaving = true
+            else -> onAction(EditorAction.GoHome)
+        }
+    }
+    // Registered first so collapsed tools still get the first Back press.
+    BackHandler(onBack = goHome)
     BackHandler(enabled = collapsed && !cropping) { collapsed = false }
+    if (leaving) {
+        AlertDialog(
+            onDismissRequest = { leaving = false },
+            title = { Text(stringResource(R.string.leave_title)) },
+            text = { Text(stringResource(R.string.leave_message)) },
+            confirmButton = {
+                TextButton(onClick = { leaving = false; onAction(EditorAction.GoHome) }) { Text(stringResource(R.string.discard)) }
+            },
+            dismissButton = { TextButton(onClick = { leaving = false }) { Text(stringResource(R.string.keep_editing)) } },
+        )
+    }
     if (cropping && preview is Preview.Ready) {
         CropDialog(preview.image, initial = state.draft.crop, onCancel = { cropping = false }) {
             onAction(EditorAction.Crop(it))
@@ -167,9 +202,15 @@ private fun Editor(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = goHome, enabled = state.canSwitchPhoto) {
+                Icon(painterResource(R.drawable.ic_home), stringResource(R.string.home))
+            }
             Box(Modifier.weight(1f)) {
-                TextButton(onClick = onPick, enabled = state.canSwitchPhoto) {
-                    Text(stringResource(if (state.batch.isEmpty()) R.string.change_photo else R.string.change_batch))
+                TextButton(onClick = onPick, enabled = state.canSwitchPhoto, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(
+                        stringResource(if (state.batch.isEmpty()) R.string.change_photo else R.string.change_batch),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
             IconButton(onClick = { onAction(EditorAction.Undo) }, enabled = state.canUndo && !state.busy) {
@@ -213,7 +254,7 @@ private fun Editor(
                                 }
                             }
                         }
-                        Preview.Error -> Text(stringResource(R.string.load_failed), Modifier.padding(24.dp))
+                        Preview.Error -> MissingPhoto(state, onPick, onAction, Modifier.weight(1f))
                         Preview.Loading -> Text(stringResource(R.string.loading))
                     }
                 }

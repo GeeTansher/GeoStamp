@@ -1,23 +1,29 @@
 package app.geostamp.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview as ComposePreview
 import androidx.compose.ui.unit.dp
 import app.geostamp.BuildConfig
 import app.geostamp.R
 import app.geostamp.editor.*
+import app.geostamp.location.Place
 
 @Composable
 fun LocationExtras(state: EditorState, onAction: (EditorAction) -> Unit) {
     val details = state.details
     val media = state.draft.media
     val point = details.point
-    val links = LocalUriHandler.current
     val mapsAvailable = BuildConfig.MAP_ORIGIN.isNotEmpty()
     if (point != null) {
         Text(stringResource(when (details.coordinateSource) {
@@ -26,13 +32,16 @@ fun LocationExtras(state: EditorState, onAction: (EditorAction) -> Unit) {
             CoordinateSource.DEVICE -> R.string.location_device
             CoordinateSource.PHOTO -> R.string.location_photo
         }), style = MaterialTheme.typography.bodySmall)
-        val existing = state.places.any { it.name.equals(details.title.trim(), ignoreCase = true) }
-        if (details.title.isBlank()) {
-            Text(stringResource(R.string.name_place), style = MaterialTheme.typography.bodySmall)
-        } else {
-            OutlinedButton(onClick = { onAction(EditorAction.SavePlace) }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(if (existing) R.string.update_place else R.string.save_place, details.title.trim()))
-            }
+        val naming = rememberSaveable { mutableStateOf(false) }
+        OutlinedButton(onClick = { naming.value = true }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.save_location))
+        }
+        if (naming.value) {
+            val applied = state.places.firstOrNull { it.name.equals(details.place, ignoreCase = true) }
+            SavePlaceDialog(
+                details.title.trim(), applied, state.places,
+                { name, replacing -> onAction(EditorAction.SavePlace(name, replacing)) },
+            ) { naming.value = false }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(
@@ -55,10 +64,77 @@ fun LocationExtras(state: EditorState, onAction: (EditorAction) -> Unit) {
         Text(stringResource(if (mapsAvailable) R.string.map_privacy else R.string.map_unconfigured),
             style = MaterialTheme.typography.bodySmall)
         if (media?.map != null) {
-            TextButton(onClick = { links.openUri("https://www.geoapify.com/") }) { Text(stringResource(R.string.powered_by)) }
-            TextButton(onClick = { links.openUri("https://www.openstreetmap.org/copyright") }) { Text(stringResource(R.string.map_credit)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                MapCredit(R.string.powered_by, "https://www.geoapify.com/")
+                MapCredit(R.string.map_credit, "https://www.openstreetmap.org/copyright")
+            }
         }
     }
+}
+
+// Required map credits stay readable and tappable, but quiet.
+@Composable
+private fun MapCredit(label: Int, url: String) {
+    val links = LocalUriHandler.current
+    Box(Modifier.heightIn(min = 40.dp).clickable(role = Role.Button) { links.openUri(url) }, contentAlignment = Alignment.CenterStart) {
+        Text(
+            stringResource(label), style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = TextDecoration.Underline,
+        )
+    }
+}
+
+// Duplicates are judged by the saved location name only. A name that already exists can only replace it;
+// a new name adds a location, and the location this stamp started from can still be replaced.
+@Composable
+private fun SavePlaceDialog(
+    initial: String,
+    applied: Place?,
+    places: List<Place>,
+    onSave: (name: String, replacing: String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf(initial) }
+    val clean = name.trim()
+    val match = places.firstOrNull { it.name.equals(clean, ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.save_location)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.place_name)) },
+                    onValueChange = { if (it.length <= Place.NAME_LIMIT) name = it },
+                )
+                Text(
+                    when {
+                        match != null -> stringResource(R.string.place_name_exists, match.name)
+                        applied != null -> stringResource(R.string.place_applied_hint, applied.name)
+                        else -> stringResource(R.string.place_name_hint)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (match != null) {
+                    Button(onClick = { onSave(match.name, match.name); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.replace_place, match.name), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    Button(
+                        enabled = clean.isNotEmpty(), modifier = Modifier.fillMaxWidth(),
+                        onClick = { onSave(clean, null); onDismiss() },
+                    ) { Text(stringResource(R.string.add_place)) }
+                    if (applied != null) {
+                        OutlinedButton(onClick = { onSave(applied.name, applied.name); onDismiss() }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.replace_place, applied.name), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 @ComposePreview(widthDp = 360)

@@ -12,12 +12,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview as ComposePreview
 import androidx.compose.ui.unit.dp
 import app.geostamp.R
@@ -42,8 +45,13 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
         onAction(EditorAction.Design(design.copy(position = value), continuous))
     }
     val finish = { onAction(EditorAction.Finish) }
+    val assets = LocalResources.current.assets
+    val fontFamilies = remember(assets) {
+        val faces = StampTypefaces.bundled(assets)
+        StampFont.entries.map { FontFamily(faces.face(it, bold = false)) }
+    }
     Choices(R.array.style_sections, section) { section = it }
-    if (state.batch.isNotEmpty() && !state.applyToAll) {
+    if (state.batch.isNotEmpty()) {
         OutlinedButton(
             onClick = { onAction(EditorAction.CopyStyleToAll) },
             enabled = !state.busy,
@@ -58,7 +66,7 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
             Choices(R.array.palettes, style.palette.ordinal, palettes = true) {
                 change(style.copy(palette = StampPalette.entries[it]))
             }
-            Choices(R.array.fonts, if (design.customFont == null) style.font.ordinal else -1) {
+            Choices(R.array.fonts, if (design.customFont == null) style.font.ordinal else -1, families = fontFamilies) {
                 onAction(EditorAction.Design(design.copy(style = style.copy(font = StampFont.entries[it]), customFont = null)))
             }
             TextButton(onClick = {
@@ -116,7 +124,9 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
 }
 
 @Composable
-private fun Choices(labels: Int, selected: Int, palettes: Boolean = false, onSelect: (Int) -> Unit) {
+private fun Choices(
+    labels: Int, selected: Int, palettes: Boolean = false, families: List<FontFamily>? = null, onSelect: (Int) -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         stringArrayResource(labels).forEachIndexed { index, label ->
@@ -129,7 +139,7 @@ private fun Choices(labels: Int, selected: Int, palettes: Boolean = false, onSel
                 contentColor = palette?.let { Color(it.text) } ?: if (active) colors.onPrimary else colors.onSurface,
             ) {
                 Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                    Text(if (palettes && active) "\u2713 $label" else label,
+                    Text(if (palettes && active) "\u2713 $label" else label, fontFamily = families?.getOrNull(index),
                         textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
                 }
             }
@@ -171,12 +181,22 @@ private fun PresetControls(state: EditorState, onAction: (EditorAction) -> Unit)
             onClick = { onAction(EditorAction.SavePreset(clean)) },
         ) { Text(stringResource(if (clean in state.presets) R.string.replace else R.string.save)) }
     }
-    state.presets.forEach { preset ->
+    var query by rememberSaveable { mutableStateOf("") }
+    if (state.presets.size > 5) {
+        OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.search_presets)) },
+        )
+    }
+    state.presets.filter { it.contains(query, true) }.forEach { preset ->
         Row(verticalAlignment = Alignment.CenterVertically) {
+            FavoriteButton(preset, preset in state.favoritePresets, !state.busy) {
+                onAction(EditorAction.ToggleFavoritePreset(preset))
+            }
             OutlinedButton(
                 onClick = { onAction(EditorAction.LoadPreset(preset)) },
                 modifier = Modifier.weight(1f), enabled = !state.busy,
-            ) { Text(preset) }
+            ) { Text(preset, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             TextButton(onClick = { deleting = preset }, enabled = !state.busy) { Text(stringResource(R.string.delete)) }
         }
     }

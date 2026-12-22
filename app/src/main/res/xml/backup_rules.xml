@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Only saved locations and stamp presets are backed up.
+     Projects point to photos by URI, which is meaningless on another phone, and the cache is rebuilt on demand. -->
+<full-backup-content>
+    <include domain="database" path="places.db" />
+    <include domain="file" path="stamp-presets/" />
+</full-backup-content>

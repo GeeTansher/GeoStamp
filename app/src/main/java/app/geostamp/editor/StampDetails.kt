@@ -22,6 +22,7 @@ data class StampDetails(
     val photoSource: PhotoSource = PhotoSource.GALLERY,
     val coordinateSource: CoordinateSource = CoordinateSource.MANUAL,
     val batchTimeSource: BatchTimeSource? = null,
+    val place: String? = null,
 ) {
     val validLatitude get() = latitude.isCoordinate(90)
     val validLongitude get() = longitude.isCoordinate(180)
@@ -50,7 +51,7 @@ data class StampDetails(
         val point = point
         return StampText(
             title = title.trim(),
-            note = note.trim(),
+            note = note.replace("\r", "").trim(),
             timestamp = displayZone?.let { "$displayTime  $it" }.orEmpty(),
             compactTime = utc?.let { "$displayTime  $it" }.orEmpty(),
             latitude = point?.latitude.orEmpty(),
@@ -66,13 +67,14 @@ data class StampDetails(
             StampDetails(LocalDateTime.now(zone).withSecond(0).withNano(0), zone)
 
         private val timestampFormat = DateTimeFormatter.ofPattern("dd MMM uuuu, HH:mm", Locale.ENGLISH)
-        private val decimal = Regex("""[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)""")
-
-        private fun String.isCoordinate(limit: Int): Boolean {
-            val value = trim()
-            return decimal.matches(value) && value.toBigDecimal().abs() <= limit.toBigDecimal()
-        }
     }
+}
+
+private val decimal = Regex("""[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)""")
+
+internal fun String.isCoordinate(limit: Int): Boolean {
+    val value = trim()
+    return decimal.matches(value) && value.toBigDecimal().abs() <= limit.toBigDecimal()
 }
 
 data class Point(val latitude: String, val longitude: String)

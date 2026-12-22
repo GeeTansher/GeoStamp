@@ -6,6 +6,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EditHistoryTest {
+    @Test fun batchStepsReplayOnlyWhenTheirOwnEntryIsLeftOrEntered() {
+        val start = Draft()
+        val history = EditHistory(start)
+        val calls = mutableListOf<String>()
+        val typed = start.copy(details = start.details.copy(title = "Delhi"))
+        history.record(typed)
+        history.mark(BatchStep({ calls += "undo" }, { calls += "redo" }))
+        assertEquals(typed, history.current)
+        history.undo()?.undo?.invoke()
+        assertEquals(typed, history.current)
+        history.undo()?.let { fail("Plain edits must not replay a batch step") }
+        assertEquals(start, history.current)
+        assertNull(history.redo())
+        history.redo()?.redo?.invoke()
+        assertEquals(listOf("undo", "redo"), calls)
+    }
+
     @Test fun coalescesTypingAndGesturesWithoutLosingTheLastFrame() {
         val start = Draft()
         val history = EditHistory(start)

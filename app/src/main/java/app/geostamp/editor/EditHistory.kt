@@ -14,41 +14,58 @@ data class Draft(
     fun stamp() = details.stamp(media)
 }
 
+// A change that also touched the other photos of a batch, so undo and redo must replay it for all of them.
+class BatchStep(val undo: () -> Unit, val redo: () -> Unit)
+
 class EditHistory(initial: Draft) {
-    private val past = ArrayDeque<Draft>()
-    private val future = ArrayDeque<Draft>()
+    private class Step(val draft: Draft, val batch: BatchStep? = null)
+
+    private val past = ArrayDeque<Step>()
+    private val future = ArrayDeque<Step>()
+    private var step = Step(initial)
     private var group: String? = null
     private var lastTime = 0L
-    var current = initial
-        private set
+    val current get() = step.draft
     val canUndo get() = past.isNotEmpty()
     val canRedo get() = future.isNotEmpty()
 
     fun record(next: Draft, key: String? = null, now: Long = 0) {
         if (current == next) return
-        if (key == null || group != key || now - lastTime > 800L) {
-            if (past.size == 30) past.removeFirst()
-            past.addLast(current)
-        }
-        current = next
+        if (key == null || group != key || now - lastTime > 800L) keep()
+        step = Step(next)
         group = key
         lastTime = now
         future.clear()
     }
 
-    fun finish() { group = null }
-
-    fun undo() {
+    fun mark(batch: BatchStep) {
         finish()
-        if (!canUndo) return
-        future.addLast(current)
-        current = past.removeLast()
+        keep()
+        step = Step(current, batch)
+        future.clear()
     }
 
-    fun redo() {
+    private fun keep() {
+        if (past.size == 30) past.removeFirst()
+        past.addLast(step)
+    }
+
+    fun finish() { group = null }
+
+    fun undo(): BatchStep? {
         finish()
-        if (!canRedo) return
-        past.addLast(current)
-        current = future.removeLast()
+        if (!canUndo) return null
+        val left = step
+        future.addLast(left)
+        step = past.removeLast()
+        return left.batch
+    }
+
+    fun redo(): BatchStep? {
+        finish()
+        if (!canRedo) return null
+        past.addLast(step)
+        step = future.removeLast()
+        return step.batch
     }
 }

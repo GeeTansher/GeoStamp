@@ -7,21 +7,26 @@ import androidx.core.graphics.createBitmap
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.room.Room
 import app.geostamp.access.FeatureAccess
 import app.geostamp.access.PremiumFeature
 import app.geostamp.editor.*
 import app.geostamp.location.Place
+import app.geostamp.location.Places
 import app.geostamp.location.PlacesDatabase
 import app.geostamp.location.StaticMaps
 import app.geostamp.photo.PhotoCrop
 import app.geostamp.photo.PhotoDecoder
 import app.geostamp.photo.PhotoExporter
 import app.geostamp.photo.photoDetails
+import app.geostamp.project.ProjectHooks
+import app.geostamp.project.ProjectStore
 import app.geostamp.report.PhotoLayout
 import app.geostamp.report.PhotoReport
 import app.geostamp.report.ReportSpec
 import app.geostamp.stamp.*
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -50,6 +55,11 @@ class BatchEditorTest {
     private lateinit var editor: EditorViewModel
     private val state get() = editor.state.value
     private var batchGranted = true
+    private val projectStore by lazy {
+        ProjectStore(folder.root, object : ProjectHooks {
+            override fun thumbnail(uri: Uri) = createBitmap(48, 48)
+        })
+    }
 
     private fun details(uri: Uri): StampDetails {
         val day = photos.indexOf(uri) + 1
@@ -57,7 +67,11 @@ class BatchEditorTest {
             title = "Site $day", latitude = "$day", longitude = "-$day", showCoordinates = true)
     }
 
-    private fun openBatch(restored: SavedStateHandle? = null, read: (Uri) -> StampDetails = ::details) {
+    private fun openBatch(
+        restored: SavedStateHandle? = null,
+        places: Places = PlacesDatabase.get(app).places(),
+        read: (Uri) -> StampDetails = ::details,
+    ) {
         val resolver = app.contentResolver
         val maps = StaticMaps(folder.root) {
             ByteArrayOutputStream().also {
@@ -66,7 +80,7 @@ class BatchEditorTest {
         }
         editor = EditorViewModel(
             restored ?: SavedStateHandle(), PhotoExporter(resolver, PhotoDecoder(resolver), app.resources.geoStampLogo()),
-            PresetStore(folder.root), PlacesDatabase.get(app).places(), maps,
+            PresetStore(folder.root), places, projectStore, maps,
             FeatureAccess { it == PremiumFeature.BATCH_PHOTOS && batchGranted }, PhotoReport(app, PhotoDecoder(resolver)), read,
         ) { error("No font requested") }
         if (restored == null) editor.selectBatch(photos + photos.first())
@@ -102,10 +116,10 @@ class BatchEditorTest {
         assertTrue(state.batch.isEmpty())
     }
 
-    @Test fun losingAccessStopsEditsAndSaveWithoutDestroyingLinkedDrafts() {
+    @Test fun losingAccessStopsEditsAndSaveWithoutDestroyingAppliedDrafts() {
         openBatch()
         show(photos[1])
-        editor.action(EditorAction.ApplyToAll(true))
+        editor.action(EditorAction.ApplyToAll)
         val original = state.draft
         batchGranted = false
         editor.action(EditorAction.Design(design))
@@ -118,18 +132,16 @@ class BatchEditorTest {
         assertEquals(SaveNotice.BATCH_PREMIUM, state.notice)
         batchGranted = true
         show(photos.last())
-        assertEquals(photos[1], state.batchSource)
         assertEquals(original, state.draft)
     }
 
-    @Test fun linkingUsesSelectedPhotoAndKeepsEveryCropIndependentUntilAndAfterUnlink() {
+    @Test fun applyToAllCopiesTheCurrentStampOnceAndKeepsEveryCropAndLaterEditIndependent() {
         openBatch()
         val (first, second, third) = photos
         assertEquals(photos, state.batch)
-        assertFalse(state.applyToAll)
-        editor.action(EditorAction.Crop(PhotoCrop(0.1f, 0f, 1f, 1f)))
+        val firstCrop = PhotoCrop(0.1f, 0f, 1f, 1f)
+        editor.action(EditorAction.Crop(firstCrop))
         editor.action(EditorAction.Details(state.details.copy(note = "First only")))
-        val before = state.draft
 
         show(second)
         editor.action(EditorAction.UsePlace(Place("Lake", "North shore", "29.39", "79.45")))
@@ -141,36 +153,62 @@ class BatchEditorTest {
         val source = state.draft
         assertNotNull(source.stamp().media?.map)
         assertNotNull(source.stamp().media?.qr)
-        editor.action(EditorAction.ApplyToAll(true))
-        show(first)
-        assertEquals(source.copy(crop = before.crop), state.draft)
-        val crop = PhotoCrop(0.25f, 0.1f, 0.8f, 1f)
-        editor.action(EditorAction.Crop(crop))
-        val edited = source.details.copy(title = "Shared edit")
-        editor.action(EditorAction.Details(edited))
-        editor.action(EditorAction.Undo)
-        assertEquals(source.copy(crop = crop), state.draft)
-        editor.action(EditorAction.Redo)
-        show(third)
-        assertEquals(second, state.batchSource)
-        assertEquals(source.copy(details = edited, crop = PhotoCrop.Full), state.draft)
-        show(second)
-        assertEquals(source.copy(details = edited), state.draft)
+        editor.action(EditorAction.ApplyToAll)
+        assertEquals(SaveNotice.APPLIED_ALL, state.notice)
+        assertEquals(source, state.draft)
 
         show(first)
-        editor.action(EditorAction.ApplyToAll(false))
-        assertEquals(before.copy(crop = crop), state.draft)
+        assertEquals(source.copy(crop = firstCrop), state.draft)
+        editor.action(EditorAction.Details(source.details.copy(title = "Only first")))
         show(third)
-        assertEquals("Site 3", state.details.title)
-        assertNull(state.draft.media)
-        editor.action(EditorAction.ApplyToAll(true))
+        assertEquals(source.copy(crop = PhotoCrop.Full), state.draft)
+        show(second)
+        assertEquals(source, state.draft)
         show(first)
-        assertEquals(third, state.batchSource)
-        assertEquals("Site 3", state.details.title)
-        assertEquals(crop, state.draft.crop)
+        assertEquals("Only first", state.details.title)
+        assertEquals(firstCrop, state.draft.crop)
     }
 
-    @Test fun linkedPhotoCanBeCroppedBeforeItsOwnMetadataIsAvailable() {
+    @Test fun applyToAllIsOneUndoableStepThatRestoresAndReappliesEveryPhoto() {
+        openBatch()
+        val (first, second, third) = photos
+        show(second)
+        editor.action(EditorAction.Details(state.details.copy(note = "Second note")))
+        show(first)
+        val own = state.draft
+        editor.action(EditorAction.ApplyToAll)
+        assertTrue(state.canUndo)
+        editor.action(EditorAction.Undo)
+        assertEquals(own, state.draft)
+        show(second)
+        assertEquals("Site 2", state.details.title)
+        assertEquals("Second note", state.details.note)
+        show(third)
+        assertEquals("Site 3", state.details.title)
+
+        show(first)
+        editor.action(EditorAction.ApplyToAll)
+        editor.action(EditorAction.Undo)
+        editor.action(EditorAction.Redo)
+        assertEquals(own, state.draft)
+        show(third)
+        assertEquals("Site 1", state.details.title)
+        show(second)
+        assertEquals("Site 1", state.details.title)
+        assertEquals(PhotoCrop.Full, state.draft.crop)
+    }
+
+    @Test fun applyingAgainWithoutChangesAddsNoUndoStep() {
+        openBatch()
+        editor.action(EditorAction.ApplyToAll)
+        editor.action(EditorAction.ApplyToAll)
+        editor.action(EditorAction.Undo)
+        assertFalse(state.canUndo)
+        show(photos[2])
+        assertEquals("Site 3", state.details.title)
+    }
+
+    @Test fun appliedPhotoCanBeCroppedBeforeAnotherPhotosMetadataIsAvailable() {
         val (first, second) = photos
         val reads = mutableListOf<Uri>()
         openBatch { uri ->
@@ -178,36 +216,32 @@ class BatchEditorTest {
             if (uri == second) throw SecurityException("Metadata unavailable")
             StampDetails.now().copy(title = "Shared")
         }
-        editor.action(EditorAction.ApplyToAll(true))
+        editor.action(EditorAction.ApplyToAll)
         show(second)
         assertEquals(listOf(first), reads)
+        assertEquals("Shared", state.details.title)
         val crop = PhotoCrop(0.2f, 0.1f, 1f, 1f)
         editor.action(EditorAction.Crop(crop))
-        editor.action(EditorAction.ApplyToAll(false))
-        editor.awaitReady()
-        assertEquals(listOf(first, second), reads)
-        assertEquals(BatchTimeSource.IMPORT, state.details.batchTimeSource)
-        assertTrue(state.details.title.isEmpty())
         assertEquals(crop, state.draft.crop)
         assertFalse(state.busy)
         show(first)
         assertEquals(PhotoCrop.Full, state.draft.crop)
     }
 
-    @Test fun quickSwitchIgnoresOldMetadataAndSharedMapFollowsItsStamp() {
+    @Test fun quickSwitchIgnoresOldMetadataAndAppliedMapTravelsWithItsStamp() {
         openBatch()
         val (first, second, third) = photos
         editor.action(EditorAction.ShowPhoto(second))
         show(third)
         assertEquals("Site 3", state.details.title)
         editor.action(EditorAction.ToggleMap)
-        editor.action(EditorAction.ApplyToAll(true))
+        editor.awaitReady()
+        editor.action(EditorAction.ApplyToAll)
         show(first)
         val sharedMap = state.draft.stamp().media?.map
         assertNotNull(sharedMap)
-        editor.action(EditorAction.ApplyToAll(false))
-        assertNull(state.draft.media)
-        show(third)
+        assertEquals("Site 3", state.details.title)
+        show(second)
         assertSame(sharedMap, state.draft.stamp().media?.map)
     }
 
@@ -278,24 +312,273 @@ class BatchEditorTest {
         assertEquals("Site 3", state.details.title)
         assertEquals(Point("3", "-3"), state.details.point)
         assertEquals(PhotoCrop.Full, state.draft.crop)
-        assertFalse(state.applyToAll)
     }
 
-    @Test fun cancellingKeepsBatchAndPickingOnePhotoClearsSharedLocationAndCrop() {
+    @Test fun cancellingKeepsBatchAndPickingOnePhotoStartsFreshDetailsAndCrop() {
         openBatch()
         show(photos.last())
-        editor.action(EditorAction.ApplyToAll(true))
+        editor.action(EditorAction.ApplyToAll)
         editor.action(EditorAction.Crop(PhotoCrop(0f, 0.5f, 1f, 1f)))
         val before = state.draft
         editor.selectBatch(emptyList())
         assertEquals(before, state.draft)
-        assertEquals(photos.last(), state.batchSource)
         editor.selectBatch(listOf(photos.last(), photos.last()))
         assertTrue(state.batch.isEmpty())
-        assertFalse(state.applyToAll)
         assertEquals(PhotoCrop.Full, state.draft.crop)
         assertNull(state.details.point)
         assertTrue(state.details.latitude.isEmpty())
+    }
+
+    @Test fun goingHomeClearsThePhotoBatchAndEditsButKeepsStyleAndSavedLists() {
+        openBatch()
+        editor.action(EditorAction.Design(design))
+        editor.action(EditorAction.Details(state.details.copy(title = "Edited")))
+        assertTrue(state.edited)
+        batchGranted = false
+        editor.action(EditorAction.GoHome)
+        assertNull(state.photo)
+        assertTrue(state.batch.isEmpty())
+        assertFalse(state.edited)
+        assertFalse(state.canUndo)
+        assertEquals(design, state.design)
+        batchGranted = true
+        editor.select(photos[1])
+        assertEquals(photos[1], state.photo)
+        assertFalse(state.edited)
+        assertEquals(design, state.design)
+        assertNotEquals("Edited", state.details.title)
+    }
+
+    @Test fun savedLocationNeedsNoTitleAndAddingOrRenamingNeverOverwritesAnotherLocation() {
+        val db = Room.inMemoryDatabaseBuilder(app, PlacesDatabase::class.java).build()
+        try {
+            openBatch(places = db.places())
+            val names = { state.places.map { it.name } }
+            editor.action(EditorAction.Details(state.details.copy(
+                title = "", note = "Gate 2\nNear the lake", latitude = "29.39", longitude = "79.45", showCoordinates = true,
+            )))
+            editor.action(EditorAction.SavePlace("Office"))
+            awaitUntil { names() == listOf("Office") }
+            assertEquals("Gate 2\nNear the lake", state.places.single().address)
+
+            editor.action(EditorAction.AddPlace(Place("OFFICE", "", "1", "1")))
+            awaitUntil { state.notice == SaveNotice.PLACE_EXISTS }
+            assertEquals(listOf("Office"), names())
+            editor.dismissNotice()
+
+            val depot = Place("Depot", "", "1", "1")
+            editor.action(EditorAction.AddPlace(depot))
+            awaitUntil { names() == listOf("Depot", "Office") }
+            val yard = Place(" Yard ", "North\nside", "2", "2")
+            editor.action(EditorAction.EditPlace(depot, yard))
+            awaitUntil { names() == listOf("Office", "Yard") }
+            assertEquals("North\nside", state.places.last().address)
+
+            editor.dismissNotice()
+            editor.action(EditorAction.EditPlace(state.places.last(), Place("office", "", "1", "1")))
+            awaitUntil { state.notice == SaveNotice.PLACE_EXISTS }
+            assertEquals(listOf("Office", "Yard"), names())
+
+            editor.action(EditorAction.DeletePlace(state.places.first()))
+            awaitUntil { names() == listOf("Yard") }
+        } finally {
+            editor.viewModelScope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun savingOverTheAppliedLocationReplacesItAndAnyOtherNameAddsOne() {
+        val db = Room.inMemoryDatabaseBuilder(app, PlacesDatabase::class.java).build()
+        try {
+            openBatch(places = db.places())
+            val names = { state.places.map { it.name } }
+            editor.action(EditorAction.Details(state.details.copy(latitude = "29.39", longitude = "79.45", showCoordinates = true)))
+            editor.action(EditorAction.SavePlace("Office"))
+            awaitUntil { names() == listOf("Office") }
+
+            editor.action(EditorAction.UsePlace(state.places.single()))
+            assertEquals("Office", state.details.place)
+            editor.action(EditorAction.Details(state.details.copy(latitude = "30")))
+            assertEquals("Office", state.details.place)
+            editor.action(EditorAction.SavePlace("Camp", replacing = "Office"))
+            awaitUntil { names() == listOf("Camp") }
+            assertEquals("30", state.places.single().latitude)
+
+            editor.action(EditorAction.SavePlace("Depot"))
+            editor.action(EditorAction.SavePlace("Fallback", replacing = "Gone"))
+            awaitUntil { names() == listOf("Camp", "Depot", "Fallback") }
+            editor.dismissNotice()
+            editor.action(EditorAction.SavePlace("camp"))
+            awaitUntil { state.notice == SaveNotice.PLACE_EXISTS }
+
+            editor.action(EditorAction.ToggleFavoritePlace(state.places[1]))
+            awaitUntil { names() == listOf("Depot", "Camp", "Fallback") }
+            editor.action(EditorAction.ToggleFavoritePlace(state.places[0]))
+            awaitUntil { names() == listOf("Camp", "Depot", "Fallback") }
+        } finally {
+            editor.viewModelScope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun aSavedLocationOrPresetPickedOnHomeIsAppliedToTheNextPhotosAndCanBeCancelled() {
+        val db = Room.inMemoryDatabaseBuilder(app, PlacesDatabase::class.java).build()
+        try {
+            runBlocking { db.places().add(Place("Lake", "North shore", "29.39", "79.45")) }
+            PresetStore(folder.root).save("Blue", design)
+            openBatch(SavedStateHandle(), db.places())
+            awaitUntil { state.places.isNotEmpty() && state.presets == listOf("Blue") }
+
+            editor.action(EditorAction.QueueApply(PendingApply.Location("Lake")))
+            assertEquals(PendingApply.Location("Lake"), state.pending)
+            editor.action(EditorAction.CancelQueued)
+            assertNull(state.pending)
+            editor.select(photos[0])
+            assertNull(state.notice)
+            assertNotEquals("Lake", state.details.title)
+            editor.action(EditorAction.GoHome)
+
+            editor.action(EditorAction.QueueApply(PendingApply.Location("Lake")))
+            editor.selectBatch(photos)
+            editor.awaitReady()
+            assertNull(state.pending)
+            assertEquals(SaveNotice.SAVED_ITEM_APPLIED, state.notice)
+            listOf(photos[0], photos[2]).forEach {
+                show(it)
+                assertEquals(Point("29.39", "79.45"), state.details.point)
+                assertEquals("Lake", state.details.place)
+            }
+            editor.action(EditorAction.GoHome)
+
+            editor.action(EditorAction.QueueApply(PendingApply.Preset("Blue")))
+            awaitUntil { state.pending == PendingApply.Preset("Blue") }
+            editor.select(photos[1])
+            assertEquals(design, state.design)
+            assertEquals(SaveNotice.SAVED_ITEM_APPLIED, state.notice)
+        } finally {
+            editor.viewModelScope.cancel()
+            db.close()
+        }
+    }
+
+    private fun saveProjectNow(count: Int) {
+        editor.flushProject()
+        awaitUntil { state.projects.size == count }
+    }
+
+    @Test fun editsAreSavedAsAProjectAndReopenWithEverythingAndEvenAfterProcessDeath() {
+        openBatch()
+        show(photos[1])
+        val crop = PhotoCrop(0.1f, 0f, 1f, 1f)
+        editor.action(EditorAction.Details(state.details.copy(title = "Saved me")))
+        editor.action(EditorAction.Crop(crop))
+        assertTrue(state.projectKept)
+        saveProjectNow(1)
+        val id = state.projects.single().id
+        assertEquals(3, state.projects.single().photos)
+
+        fun assertRestored() {
+            awaitUntil { state.photo != null && !state.busy }
+            assertEquals(photos, state.batch)
+            assertEquals(photos[1], state.photo)
+            assertEquals("Saved me", state.details.title)
+            assertEquals(crop, state.draft.crop)
+            assertFalse(state.edited)
+            assertTrue(state.projectKept)
+            show(photos[2])
+            assertEquals("Site 3", state.details.title)
+        }
+        editor.action(EditorAction.GoHome)
+        assertNull(state.photo)
+        assertFalse(state.projectKept)
+        editor.action(EditorAction.OpenProject(id))
+        assertRestored()
+
+        editor.viewModelScope.cancel()
+        openBatch(SavedStateHandle(mapOf("project" to id)))
+        assertRestored()
+    }
+
+    @Test fun theFreePlanKeepsTwoProjectsAndDeletingOneMakesRoom() {
+        fun newProject(title: String) {
+            editor.selectBatch(photos)
+            editor.awaitReady()
+            editor.action(EditorAction.Details(state.details.copy(title = title)))
+        }
+        openBatch()
+        editor.action(EditorAction.Details(state.details.copy(title = "One")))
+        saveProjectNow(1)
+        editor.action(EditorAction.GoHome)
+        newProject("Two")
+        saveProjectNow(2)
+        editor.action(EditorAction.GoHome)
+
+        newProject("Three")
+        assertEquals(SaveNotice.PROJECT_LIMIT, state.notice)
+        assertFalse(state.projectKept)
+        assertEquals(2, state.projectLimit)
+        editor.flushProject()
+        editor.action(EditorAction.GoHome)
+        assertEquals(setOf("One", "Two"), state.projects.map { it.title }.toSet())
+
+        val removed = state.projects.first()
+        editor.action(EditorAction.DeleteProject(removed.id))
+        awaitUntil { state.projects.size == 1 }
+        assertFalse(File(folder.root, "projects/${removed.id}").exists())
+        newProject("Four")
+        assertTrue(state.projectKept)
+        saveProjectNow(2)
+    }
+
+    @Test fun aPhotoThatIsGoneIsReplacedKeepingItsDetailsItsPlaceAndItsProject() {
+        openBatch()
+        show(photos[1])
+        editor.action(EditorAction.Details(state.details.copy(title = "Keep me")))
+        saveProjectNow(1)
+        val id = state.projects.single().id
+        val saved = state.projects.single().updated
+        Thread.sleep(5)
+        editor.action(EditorAction.PhotoUnavailable)
+        assertEquals(setOf(photos[1]), state.missing)
+        val fresh = Uri.parse("content://test/new")
+        editor.select(fresh)
+        assertEquals(fresh, state.photo)
+        assertEquals(listOf(photos[0], fresh, photos[2]), state.batch)
+        assertEquals("Keep me", state.details.title)
+        assertEquals(PhotoCrop.Full, state.draft.crop)
+        assertTrue(state.missing.isEmpty())
+        editor.flushProject()
+        awaitUntil { state.projects.single().updated > saved }
+        assertEquals(listOf(photos[0], fresh, photos[2]), projectStore.load(id).photos.map { it.uri })
+        assertNull(state.notice)
+
+        editor.action(EditorAction.PhotoUnavailable)
+        editor.select(fresh)
+        assertTrue(state.missing.isEmpty())
+        assertEquals(1, state.attempt)
+        assertEquals(fresh, state.photo)
+    }
+
+    @Test fun aCameraShotLivesOnInItsProjectAndTheEditorNeverDeletesTheProjectsCopy() {
+        val shot = folder.newFile("capture-1.jpg").apply { writeBytes(byteArrayOf(9, 9)) }
+        openBatch(SavedStateHandle())
+        editor.captured(Uri.fromFile(shot), 1_700_000_000_000)
+        editor.awaitReady()
+        editor.action(EditorAction.Details(state.details.copy(title = "Selfie")))
+        saveProjectNow(1)
+        val id = state.projects.single().id
+        val copy = File(folder.root, "projects/$id/capture-1.jpg")
+        assertTrue(copy.isFile)
+
+        editor.action(EditorAction.GoHome)
+        awaitUntil { !shot.exists() }
+        editor.action(EditorAction.OpenProject(id))
+        awaitUntil { state.photo != null && !state.busy }
+        assertEquals(Uri.fromFile(copy), state.photo)
+        assertEquals(PhotoSource.CAMERA, state.details.photoSource)
+        editor.action(EditorAction.GoHome)
+        repeat(20) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(10) }
+        assertTrue(copy.isFile)
     }
 
     @Test fun photoTimeAndGpsComeFromExifAndAreEditableWithoutExposingHiddenCoordinates() {
@@ -324,6 +607,16 @@ class BatchEditorTest {
         assertNull(changed.batchTimeSource)
         assertEquals(CoordinateSource.MANUAL, changed.coordinateSource)
     }
+}
+
+internal fun awaitUntil(condition: () -> Boolean) {
+    val main = shadowOf(Looper.getMainLooper())
+    repeat(500) {
+        main.idle()
+        if (condition()) return
+        Thread.sleep(10)
+    }
+    fail("Condition never became true")
 }
 
 internal fun EditorViewModel.awaitReady() {

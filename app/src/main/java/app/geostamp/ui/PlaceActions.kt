@@ -27,7 +27,7 @@ import app.geostamp.location.hasPermission
 @Composable
 fun PlaceActions(state: EditorState, onAction: (EditorAction) -> Unit) {
     val context = LocalContext.current
-    val owner = state.batchSource ?: state.photo
+    val owner = state.photo
     var locating by remember(owner, state.details.latitude, state.details.longitude, state.details.showCoordinates) {
         mutableStateOf(false)
     }
@@ -82,6 +82,7 @@ private fun PlacesDialog(places: List<Place>, onAction: (EditorAction) -> Unit, 
                 LazyColumn(Modifier.heightIn(max = 340.dp)) {
                     items(matches, key = { it.name }) { place ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            FavoriteButton(place.name, place.favorite) { onAction(EditorAction.ToggleFavoritePlace(place)) }
                             TextButton(onClick = { onAction(EditorAction.UsePlace(place)); close() }, modifier = Modifier.weight(1f)) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(place.name)

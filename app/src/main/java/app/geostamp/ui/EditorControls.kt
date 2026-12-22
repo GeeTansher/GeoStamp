@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -77,7 +78,6 @@ fun EditorControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickL
                 when (tab) {
                     0 -> {
                         Text(stringResource(when {
-                            state.applyToAll -> R.string.batch_linked
                             state.batch.isNotEmpty() -> R.string.batch_individual
                             details.photoSource == PhotoSource.CAMERA -> R.string.photo_camera
                             details.photoSource == PhotoSource.CAMERA_EDITED -> R.string.photo_edited
@@ -95,15 +95,15 @@ fun EditorControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickL
                         )
                         OutlinedTextField(
                             value = details.note,
-                            onValueChange = { if (it.length <= 160) onEdit(details.copy(note = it)) },
+                            onValueChange = { if (it.isValidNote()) onEdit(details.copy(note = it)) },
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text(stringResource(R.string.note)) },
                             placeholder = { Text(stringResource(R.string.note_hint)) },
                             minLines = 2,
-                            maxLines = 3,
-                            supportingText = { Text("${details.note.length} / 160") },
+                            maxLines = 4,
+                            supportingText = { Text("${details.note.length} / $NOTE_LIMIT") },
                             shape = RoundedCornerShape(16.dp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         )
                     }
                     1 -> DateTimeControls(details, onEdit)
@@ -155,8 +155,14 @@ internal fun LocationControls(details: StampDetails, onEdit: (StampDetails) -> U
     }
 }
 
+internal const val NOTE_LIMIT = 160
+private const val NOTE_LINES = 4
+
+// Enter adds a new line that the stamp prints as typed, up to a few lines so it stays readable.
+internal fun String.isValidNote() = length <= NOTE_LIMIT && count { it == '\n' } < NOTE_LINES
+
 @Composable
-private fun CoordinateField(
+internal fun CoordinateField(
     label: Int, value: String, limit: Int, valid: Boolean, modifier: Modifier, onChange: (String) -> Unit,
 ) {
     OutlinedTextField(

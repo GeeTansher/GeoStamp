@@ -11,8 +11,9 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import app.geostamp.editor.StampText
-import app.geostamp.stamp.StampLayout
 import app.geostamp.stamp.StampDesign
+import app.geostamp.stamp.StampLayout
+import app.geostamp.stamp.StampTypefaces
 import java.io.IOException
 import java.io.OutputStream
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ class PhotoExporter(
     private val resolver: ContentResolver,
     private val decoder: PhotoDecoder,
     private val defaultLogo: Bitmap,
+    private val typefaces: StampTypefaces = StampTypefaces.Platform,
 ) {
     suspend fun save(
         source: Uri,
@@ -37,7 +39,7 @@ class PhotoExporter(
         val bitmap = decoder.original(source, crop)
         try {
             currentCoroutineContext().ensureActive()
-            bitmap.drawStamp(stamp, design, defaultLogo)
+            bitmap.drawStamp(stamp, design, defaultLogo, typefaces)
             currentCoroutineContext().ensureActive()
             if (folder == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 publish(bitmap)
@@ -91,9 +93,11 @@ class PhotoExporter(
     }
 }
 
-internal fun Bitmap.drawStamp(stamp: StampText, design: StampDesign, defaultLogo: Bitmap) {
+internal fun Bitmap.drawStamp(
+    stamp: StampText, design: StampDesign, defaultLogo: Bitmap, typefaces: StampTypefaces = StampTypefaces.Platform,
+) {
     val area = RectF(0f, 0f, width.toFloat(), height.toFloat())
-    StampLayout(stamp, defaultLogo, area.width() / area.height(), design.style, design.logo, design.customFont)
+    StampLayout(stamp, defaultLogo, area.width() / area.height(), design.style, design.logo, design.customFont, typefaces)
         .draw(Canvas(this), area, design.position)
 }
 
