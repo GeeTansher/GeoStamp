@@ -9,18 +9,20 @@ fun interface StampTypefaces {
 
     companion object {
         val Platform = StampTypefaces { font, bold ->
-            val family = when (font) {
-                StampFont.SANS -> Typeface.SANS_SERIF
-                StampFont.SERIF -> Typeface.SERIF
-                StampFont.MONO -> Typeface.MONOSPACE
+            val style = if (bold) Typeface.BOLD else Typeface.NORMAL
+            when (font) {
+                StampFont.SANS, StampFont.DISPLAY -> Typeface.create(Typeface.SANS_SERIF, style)
+                StampFont.SERIF, StampFont.SLAB -> Typeface.create(Typeface.SERIF, style)
+                StampFont.MONO -> Typeface.create(Typeface.MONOSPACE, style)
+                StampFont.HAND -> Typeface.create("cursive", style)
             }
-            Typeface.create(family, if (bold) Typeface.BOLD else Typeface.NORMAL)
         }
 
         private val loaded = HashMap<String, Typeface?>()
 
         fun bundled(assets: AssetManager) = StampTypefaces { font, bold ->
-            val path = "fonts/${font.asset}-${if (bold) "bold" else "regular"}.ttf"
+            // Single-weight fonts (Display, Hand) have one file; bold asks for the same face.
+            val path = "fonts/${font.asset}-${if (bold && font.boldFile) "bold" else "regular"}.ttf"
             synchronized(loaded) {
                 loaded.getOrPut(path) { runCatching { Typeface.createFromAsset(assets, path) }.getOrNull() }
             } ?: Platform.face(font, bold)

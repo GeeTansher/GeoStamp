@@ -162,6 +162,7 @@ private fun plainMessage(notice: SaveNotice): Int = when (notice) {
     SaveNotice.PROJECT_UNREADABLE -> R.string.project_unreadable
     SaveNotice.MAPS_REFETCH -> R.string.maps_refetch
     SaveNotice.STYLE_PREMIUM -> R.string.style_premium
+    SaveNotice.FONT_PREMIUM -> R.string.font_premium
     SaveNotice.ADDRESS_FILLED -> R.string.address_filled
     SaveNotice.ADDRESS_FAILED -> R.string.address_failed
     SaveNotice.PROJECT_LIMIT, SaveNotice.PLACE_LIMIT, SaveNotice.PRESET_LIMIT, SaveNotice.MAP_DAILY,

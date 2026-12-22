@@ -14,7 +14,7 @@ time, style the stamp, and export. No ready-made camera-app overlays, no copied 
 
 | Area | Highlights |
 |---|---|
-| **Stamp** | 3 templates, colour palettes, 3 bundled fonts (or import your own), text size, opacity, optional logo and badge |
+| **Stamp** | 8 templates, 12 colour palettes, 6 bundled fonts (or import your own), text size, opacity, optional logo and badge |
 | **Placement** | Drag, scale and rotate the stamp, or snap it to a position. Stamp size follows the photo, so it looks right at any resolution |
 | **Details** | Place name, multi-line address or note, manual date and time with time zone |
 | **Location** | GPS or typed coordinates, address auto-fill (the phone's own geocoder), optional map tile and QR code |
@@ -118,7 +118,7 @@ Debug builds unlock all Premium features so everything can be tested. Free-plan 
 ## Credits and licences
 
 - App code: [MIT](LICENSE), copyright 2026 Geetansh Verma.
-- Fonts: Poppins, PT Serif and Space Mono under the SIL Open Font License (licence texts are in
+- Fonts: Poppins, PT Serif, Space Mono, Anton, Patrick Hand and Arvo under the SIL Open Font License (licence texts are in
   `app/src/main/assets/fonts/licenses/`).
 - Map imagery: © [Geoapify](https://www.geoapify.com/) and © [OpenStreetMap](https://www.openstreetmap.org/copyright)
   contributors. If you publish this app, check and follow their current attribution and usage terms.

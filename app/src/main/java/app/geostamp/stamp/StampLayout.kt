@@ -6,13 +6,47 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.graphics.withTranslation
 import app.geostamp.editor.StampText
 import kotlin.math.min
 
-// Text, artwork and margins share the same reference units for preview and export.
+// How the templates differ. Text, badge, maps and margins are shared, so preview and export always match.
+private class Look(
+    val width: Float,
+    val radius: Float = 22f,
+    val padding: Float = 28f,
+    val tile: Boolean = false,
+    val bar: Boolean = false,
+    val frame: Boolean = false,
+    val centered: Boolean = false,
+    val oneLineDetails: Boolean = false,
+    val bare: Boolean = false,
+)
+
+private fun StampTemplate.look() = when (this) {
+    StampTemplate.CLASSIC -> Look(0.90f, padding = 20f, tile = true)
+    StampTemplate.CARD -> Look(0.78f)
+    StampTemplate.SIMPLE -> Look(0.63f, radius = 0f)
+    StampTemplate.BAR -> Look(0.78f, bar = true)
+    StampTemplate.FRAME -> Look(0.78f, frame = true)
+    StampTemplate.BANNER -> Look(0.96f, radius = 0f, oneLineDetails = true)
+    StampTemplate.ROUND -> Look(0.70f, radius = 34f, padding = 40f, centered = true)
+    StampTemplate.TEXT -> Look(0.78f, padding = 10f, bare = true)
+}
+
+// The outline layout is only used by the text-only template, which has no panel behind the words.
+private class StampLine(private val text: StaticLayout, private val outline: StaticLayout?) {
+    val height get() = text.height
+
+    fun draw(canvas: Canvas) {
+        outline?.draw(canvas)
+        text.draw(canvas)
+    }
+}
+
 class StampLayout(
     text: StampText,
     defaultLogo: Bitmap,
@@ -22,36 +56,42 @@ class StampLayout(
     private val customFont: ImportedFont? = null,
     private val typefaces: StampTypefaces = StampTypefaces.Platform,
 ) {
+    private val look = style.template.look()
     private val width = 1080f * aspect.coerceIn(1f, 1.8f)
     private val height = width / aspect
     private val margin = min(26f, height * 0.05f)
-    private val classic = style.template == StampTemplate.CLASSIC
-    private val simple = style.template == StampTemplate.SIMPLE
     private val media = text.media
     private val images = listOfNotNull(media?.map, media?.qr)
-    private val targetWidth = width * if (images.isNotEmpty()) 0.90f else when (style.template) {
-        StampTemplate.CLASSIC -> 0.90f
-        StampTemplate.CARD -> 0.78f
-        StampTemplate.SIMPLE -> 0.63f
-    }
-    private val panelWidth = targetWidth - if (classic || images.isNotEmpty()) 260f else 0f
-    private val padding = if (classic) 20f else 28f
-    private val contentWidth = (panelWidth - 2 * padding).toInt()
+    private val targetWidth = width * if (images.isNotEmpty()) 0.90f else look.width
+    private val panelWidth = targetWidth - if (look.tile || images.isNotEmpty()) 260f else 0f
+    private val padding = look.padding
+    private val barSpace = if (look.bar) BAR_WIDTH + BAR_GAP else 0f
+    private val contentWidth = (panelWidth - 2 * padding - barSpace).toInt()
     private val badge = StampBadge(style, logo ?: defaultLogo, panelWidth)
     private val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = this@StampLayout.style.palette.background
         alpha = (255 * this@StampLayout.style.opacity).toInt()
     }
+    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@StampLayout.style.palette.accent }
+    private val frameStroke = Paint(accent).apply {
+        this.style = Paint.Style.STROKE
+        strokeWidth = FRAME_WIDTH
+    }
     private val lines = buildList {
         if (text.title.isNotBlank()) add(line(text.title, 46f, bold = true))
         if (text.note.isNotBlank()) add(line(text.note, 36f))
-        if (text.coordinates.isNotBlank()) {
-            if (classic) {
-                add(line("Lat: ${text.latitude}\u00b0", 34f))
-                add(line("Long: ${text.longitude}\u00b0", 34f))
-            } else add(line(text.coordinates, 34f))
+        if (look.oneLineDetails) {
+            val details = listOf(text.coordinates, text.compactTime).filter { it.isNotBlank() }.joinToString("  \u2022  ")
+            if (details.isNotBlank()) add(line(details, 34f))
+        } else {
+            if (text.coordinates.isNotBlank()) {
+                if (look.tile) {
+                    add(line("Lat: ${text.latitude}\u00b0", 34f))
+                    add(line("Long: ${text.longitude}\u00b0", 34f))
+                } else add(line(text.coordinates, 34f))
+            }
+            if (text.timestamp.isNotBlank()) add(line(if (look.tile) text.compactTime else text.timestamp, 34f))
         }
-        if (text.timestamp.isNotBlank()) add(line(if (classic) text.compactTime else text.timestamp, 34f))
     }
     private val gap = 7f
     private val textHeight = lines.sumOf { it.height } + gap * (lines.size - 1).coerceAtLeast(0)
@@ -59,22 +99,28 @@ class StampLayout(
     // Measure text first, then fit whole square maps and QR codes without cropping or stretching.
     private val bodyHeight = maxOf(textHeight + 2 * padding, when {
         images.size == 2 -> 2 * 180f + gutter
-        images.isNotEmpty() || classic -> 200f
+        images.isNotEmpty() || look.tile -> 200f
         else -> 0f
     })
     private val imageSize = when {
         images.isNotEmpty() -> (bodyHeight - (images.size - 1) * gutter) / images.size
-        classic -> 250f
+        look.tile -> 250f
         else -> 0f
     }
     private val panelLeft = if (imageSize > 0f) imageSize + gutter else 0f
     private val cardWidth = panelLeft + panelWidth
     private val cardHeight = bodyHeight + badge.height
-    private val outline = Path().apply {
-        val radius = if (simple) 0f else 22f
-        addRoundRect(panelLeft, badge.height, cardWidth, cardHeight, radius, radius, Path.Direction.CW)
-        badge.addTab(this, cardWidth)
+    private val card = Path().apply {
+        if (!look.bare) addRoundRect(panelLeft, badge.height, cardWidth, cardHeight, look.radius, look.radius, Path.Direction.CW)
     }
+    private val tab = Path().also { badge.addTab(it, cardWidth, joined = !look.bare) }
+    private val outline = Path().apply {
+        addPath(card)
+        // Join the tab and card in one fill so translucent backgrounds never overlap twice.
+        addPath(tab)
+    }
+    // The frame traces the card and tab as one shape, without a line where they overlap.
+    private val frame = if (look.frame) Path().takeIf { it.op(card, tab, Path.Op.UNION) } else null
 
     fun placement(photo: RectF, position: StampPosition): StampPlacement {
         val unit = min(photo.width() / width, photo.height() / height)
@@ -88,15 +134,21 @@ class StampLayout(
     fun draw(canvas: Canvas, photo: RectF, position: StampPosition = StampPosition()) {
         placement(photo, position).draw(canvas) {
             drawPath(outline, background)
+            frame?.let { drawPath(it, frameStroke) }
             badge.draw(this, cardWidth)
             withTranslation(0f, badge.height) {
-                if (classic && images.isEmpty()) badge.drawTile(this, imageSize, bodyHeight)
+                if (look.tile && images.isEmpty()) badge.drawTile(this, imageSize, bodyHeight)
                 images.forEachIndexed { index, image ->
                     val top = index * (imageSize + gutter)
                     val rect = RectF(0f, top, imageSize, top + imageSize)
                     drawBitmap(image, null, rect, if (image === media?.qr) qrPaint else mapPaint)
                 }
-                translate(panelLeft + padding, (bodyHeight - textHeight) / 2)
+                val top = (bodyHeight - textHeight) / 2
+                if (look.bar) {
+                    val x = panelLeft + padding
+                    drawRoundRect(x, top, x + BAR_WIDTH, top + textHeight, BAR_WIDTH / 2, BAR_WIDTH / 2, accent)
+                }
+                translate(panelLeft + padding + barSpace, top)
                 for (line in lines) {
                     line.draw(this)
                     translate(0f, line.height + gap)
@@ -108,13 +160,32 @@ class StampLayout(
     private val qrPaint = Paint().apply { isFilterBitmap = false }
     private val mapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
-    private fun line(value: String, size: Float, bold: Boolean = false): StaticLayout {
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+    private fun line(value: String, size: Float, bold: Boolean = false): StampLine {
+        val fill = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = size * this@StampLayout.style.textScale
             color = this@StampLayout.style.palette.text
             typeface = customFont?.face?.let { Typeface.create(it, if (bold) Typeface.BOLD else Typeface.NORMAL) }
                 ?: typefaces.face(this@StampLayout.style.font, bold)
         }
-        return StaticLayout.Builder.obtain(value, 0, value.length, paint, contentWidth).build()
+        val alignment = if (look.centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
+        fun measure(paint: TextPaint) = StaticLayout.Builder.obtain(value, 0, value.length, paint, contentWidth)
+            .setAlignment(alignment).build()
+        // Without a panel, a background-coloured outline keeps the words readable on any photo.
+        val outline = if (look.bare) {
+            measure(TextPaint(fill).apply {
+                this.style = Paint.Style.STROKE
+                strokeJoin = Paint.Join.ROUND
+                strokeWidth = fill.textSize * 0.15f
+                color = background.color
+                alpha = background.alpha
+            })
+        } else null
+        return StampLine(measure(fill), outline)
+    }
+
+    private companion object {
+        const val BAR_WIDTH = 8f
+        const val BAR_GAP = 18f
+        const val FRAME_WIDTH = 5f
     }
 }

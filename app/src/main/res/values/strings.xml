@@ -131,13 +131,16 @@
         <item>Looks</item><item>Size</item><item>Badge</item><item>Saved</item>
     </string-array>
     <string-array name="templates">
-        <item>Classic</item><item>Card</item><item>Simple</item>
+        <item>Classic</item><item>Card</item><item>Simple</item><item>Bar</item>
+        <item>Frame</item><item>Banner</item><item>Round</item><item>Text</item>
     </string-array>
     <string-array name="palettes">
         <item>Ink</item><item>Forest</item><item>Ocean</item><item>Paper</item>
+        <item>Midnight</item><item>Wine</item><item>Sunset</item><item>Slate</item>
+        <item>Gold</item><item>Mint</item><item>Sky</item><item>Rose</item>
     </string-array>
     <string-array name="fonts">
-        <item>Sans</item><item>Serif</item><item>Mono</item>
+        <item>Sans</item><item>Serif</item><item>Mono</item><item>Display</item><item>Hand</item><item>Slab</item>
     </string-array>
     <string name="text_size">Text size</string>
     <string name="opacity">Background opacity</string>
@@ -264,7 +267,8 @@
     <string name="help_privacy">Photos stay on your phone. Coordinates are sent only when you tap Add map or Get address.</string>
     <string name="got_it">Got it</string>
     <string name="premium">Premium</string>
-    <string name="style_premium">That’s a Premium style. The free plan has the Classic and Simple templates, Ink and Paper colours, and the GeoStamp badge.</string>
+    <string name="style_premium">That’s a Premium look. The free plan has the Classic and Simple templates, Ink and Paper colours, the Sans, Serif and Mono fonts, and the GeoStamp badge.</string>
+    <string name="font_premium">Using your own font is part of Premium. The free plan has the Sans, Serif and Mono fonts.</string>
     <string name="branding_premium">Your own logo and brand name are part of Premium. Free stamps show the GeoStamp badge.</string>
     <string name="place_limit">Location limit on the free plan: %1$d. Delete one or go Premium to save more.</string>
     <string name="preset_limit">Preset limit on the free plan: %1$d. Delete one or go Premium to save more.</string>

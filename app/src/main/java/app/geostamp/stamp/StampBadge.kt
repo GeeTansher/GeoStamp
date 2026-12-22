@@ -41,10 +41,11 @@ internal class StampBadge(
         fillType = Path.FillType.EVEN_ODD
     }
 
-    fun addTab(outline: Path, right: Float) {
+    fun addTab(outline: Path, right: Float, joined: Boolean = true) {
         if (height == 0f) return
-        // Join the tab and card in one fill so translucent backgrounds never overlap twice.
-        outline.addRoundRect(right - badgeWidth, 0f, right, height + 38f, 16f, 16f, Path.Direction.CW)
+        // Joined to a card, the tab reaches into it; on its own (text-only look) it is just a small pill.
+        val bottom = if (joined) height + 38f else height
+        outline.addRoundRect(right - badgeWidth, 0f, right, bottom, 16f, 16f, Path.Direction.CW)
     }
 
     fun draw(canvas: Canvas, right: Float) {

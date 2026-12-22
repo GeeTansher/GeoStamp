@@ -493,6 +493,57 @@ class PhotoPipelineTest {
         }
     }
 
+    @Test fun everyTemplateHasItsOwnLookAndTheNewOnesDrawWhatTheyPromise() {
+        val photo = RectF(0f, 0f, 1080f, 1080f)
+        val stamp = details.copy(showCoordinates = true, title = "Nainital", note = "Mall Road").stamp()
+        fun layout(template: StampTemplate, badge: Boolean) =
+            StampLayout(stamp, defaultLogo, 1f, StampStyle(template = template, showBadge = badge))
+        fun render(template: StampTemplate, badge: Boolean = false): Bitmap {
+            val output = Bitmap.createBitmap(1080, 1080, Bitmap.Config.ARGB_8888)
+            layout(template, badge).draw(Canvas(output), photo)
+            return output
+        }
+        fun count(bitmap: Bitmap, color: Int) = (0 until bitmap.height).sumOf { y ->
+            (0 until bitmap.width).count { x -> bitmap.getPixel(x, y) == color }
+        }
+        val accent = StampPalette.INK.accent
+        val renders = StampTemplate.entries.associateWith { render(it, badge = true) }
+        for ((a, b) in StampTemplate.entries.flatMap { a -> StampTemplate.entries.filter { it > a }.map { a to it } }) {
+            assertFalse("$a looks like $b", renders.getValue(a).sameAs(renders.getValue(b)))
+        }
+        // Accent colour appears only where a look asks for it (the badge is hidden here).
+        assertEquals(0, count(render(StampTemplate.CARD), accent))
+        assertTrue(count(render(StampTemplate.BAR), accent) > 200)
+        assertTrue(count(render(StampTemplate.FRAME), accent) > 1000)
+        // Text-only has no panel; square looks have sharp corners and the pill is rounded.
+        fun alphaAt(template: StampTemplate, x: (RectF) -> Float, y: (RectF) -> Float): Int {
+            val bounds = layout(template, false).bounds(photo)
+            return Color.alpha(render(template).getPixel(x(bounds).toInt(), y(bounds).toInt()))
+        }
+        assertTrue(alphaAt(StampTemplate.CARD, { it.right - 8f }, { it.centerY() }) > 0)
+        assertEquals(0, alphaAt(StampTemplate.TEXT, { it.right - 8f }, { it.centerY() }))
+        assertTrue(alphaAt(StampTemplate.SIMPLE, { it.left + 2f }, { it.top + 2f }) > 0)
+        assertEquals(0, alphaAt(StampTemplate.ROUND, { it.left + 2f }, { it.top + 2f }))
+        val card = layout(StampTemplate.CARD, false).bounds(photo)
+        assertTrue(layout(StampTemplate.BANNER, false).bounds(photo).width() > card.width())
+        assertTrue(layout(StampTemplate.ROUND, false).bounds(photo).width() < card.width())
+    }
+
+    @Test fun everyPaletteKeepsItsTextAndAccentReadableOnItsBackground() {
+        fun luminance(color: Int): Double {
+            fun channel(value: Int): Double {
+                val c = value / 255.0
+                return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(Color.red(color)) + 0.7152 * channel(Color.green(color)) + 0.0722 * channel(Color.blue(color))
+        }
+        fun contrast(a: Int, b: Int) = (maxOf(luminance(a), luminance(b)) + 0.05) / (minOf(luminance(a), luminance(b)) + 0.05)
+        for (palette in StampPalette.entries) {
+            assertTrue("$palette text", contrast(palette.text, palette.background) >= 7.0)
+            assertTrue("$palette accent", contrast(palette.accent, palette.background) >= 4.5)
+        }
+    }
+
     @Test fun newLinesInTheNoteArePrintedAsTypedAndMakeTheStampTaller() {
         val visible = details.copy(showCoordinates = false, title = "Nainital")
         val photo = RectF(0f, 0f, 1080f, 1920f)
@@ -503,7 +554,7 @@ class PhotoPipelineTest {
         assertEquals(height(lines), height(lines.replace("\n", "\r\n")), 0.01f)
     }
 
-    @Test fun bundledFontsAreDistinctForSansSerifAndMono() {
+    @Test fun bundledFontsAreAllDistinctAndNeverFallBackToThePhonesFonts() {
         val bundled = StampTypefaces.bundled(RuntimeEnvironment.getApplication().assets)
         fun width(faces: StampTypefaces, font: StampFont) = Paint().apply {
             typeface = faces.face(font, false)
@@ -513,7 +564,9 @@ class PhotoPipelineTest {
         // A fallback to the phone's own fonts would measure like the Platform faces.
         StampFont.entries.forEach {
             assertNotEquals(width(StampTypefaces.Platform, it), width(bundled, it), 0.01f)
-            assertNotEquals(bundled.face(it, false), bundled.face(it, true))
+            // Display and Hand come in a single weight, so bold is the same face.
+            if (it.boldFile) assertNotEquals(bundled.face(it, false), bundled.face(it, true))
+            else assertEquals(bundled.face(it, false), bundled.face(it, true))
         }
     }
 

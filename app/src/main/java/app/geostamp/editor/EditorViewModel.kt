@@ -110,6 +110,7 @@ sealed interface EditorAction {
     data object PhotoUnavailable : EditorAction
     data class UseDevice(val point: Point) : EditorAction
     data object FillAddress : EditorAction
+    data class Locked(val feature: PremiumFeature) : EditorAction
     data object ToggleQr : EditorAction
     data object ToggleMap : EditorAction
     data class ImportFont(val uri: Uri) : EditorAction
@@ -129,7 +130,7 @@ enum class SaveNotice {
     PLACE_SAVED, PLACE_FAILED, PLACE_EXISTS, MAP_FAILED, MAP_LIMIT, STYLE_COPIED, APPLIED_ALL, SAVED_ITEM_APPLIED,
     BATCH_PREMIUM, REPORT, REPORT_INVALID, REPORT_FAILED,
     PROJECT_LIMIT, PROJECT_FAILED, PROJECT_UNREADABLE, MAPS_REFETCH,
-    PLACE_LIMIT, PRESET_LIMIT, MAP_DAILY, STYLE_PREMIUM, BATCH_CAPPED, ADDRESS_FILLED, ADDRESS_FAILED,
+    PLACE_LIMIT, PRESET_LIMIT, MAP_DAILY, STYLE_PREMIUM, FONT_PREMIUM, BATCH_CAPPED, ADDRESS_FILLED, ADDRESS_FAILED,
 }
 
 class EditorViewModel(
@@ -526,6 +527,9 @@ class EditorViewModel(
         if (event is EditorAction.QueueApply) return queue(event.item)
         if (event is EditorAction.OpenProject) return openProject(event.id)
         if (event is EditorAction.DeleteProject) return deleteProject(event.id)
+        if (event is EditorAction.Locked) {
+            return notice(if (event.feature == PremiumFeature.CUSTOM_FONT) SaveNotice.FONT_PREMIUM else SaveNotice.STYLE_PREMIUM)
+        }
         if (event == EditorAction.PhotoUnavailable) {
             val photo = state.value.photo ?: return
             return mutableState.update { it.copy(missing = it.missing + photo) }

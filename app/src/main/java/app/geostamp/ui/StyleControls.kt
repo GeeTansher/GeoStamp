@@ -70,13 +70,19 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
             Choices(R.array.palettes, style.palette.ordinal, palettes = true, locked = { !styles && !StampPalette.entries[it].free }) {
                 change(style.copy(palette = StampPalette.entries[it]))
             }
-            Choices(R.array.fonts, if (design.customFont == null) style.font.ordinal else -1, families = fontFamilies) {
+            Choices(R.array.fonts, if (design.customFont == null) style.font.ordinal else -1, families = fontFamilies, perRow = 3,
+                locked = { !styles && !StampFont.entries[it].free }) {
                 onAction(EditorAction.Design(design.copy(style = style.copy(font = StampFont.entries[it]), customFont = null)))
             }
+            val ownFonts = PremiumFeature.CUSTOM_FONT in state.unlocked
             TextButton(onClick = {
-                fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "application/octet-stream"))
+                if (ownFonts) {
+                    fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "application/octet-stream"))
+                } else {
+                    onAction(EditorAction.Locked(PremiumFeature.CUSTOM_FONT))
+                }
             }, enabled = !state.busy) {
-                if (PremiumFeature.CUSTOM_FONT !in state.unlocked) {
+                if (!ownFonts) {
                     LockIcon()
                     Spacer(Modifier.width(6.dp))
                 }
@@ -144,28 +150,35 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
 @Composable
 private fun Choices(
     labels: Int, selected: Int, palettes: Boolean = false, families: List<FontFamily>? = null,
-    locked: (Int) -> Boolean = { false }, onSelect: (Int) -> Unit,
+    perRow: Int = 4, locked: (Int) -> Boolean = { false }, onSelect: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        stringArrayResource(labels).forEachIndexed { index, label ->
-            val active = selected == index
-            val palette = if (palettes) StampPalette.entries[index] else null
-            Surface(
-                modifier = Modifier.weight(1f).selectable(active, role = Role.RadioButton) { onSelect(index) },
-                shape = RoundedCornerShape(12.dp),
-                color = palette?.let { Color(it.background) } ?: if (active) colors.primary else colors.surfaceContainer,
-                contentColor = palette?.let { Color(it.text) } ?: if (active) colors.onPrimary else colors.onSurface,
-            ) {
-                Row(
-                    Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (locked(index)) LockIcon()
-                    Text(if (palettes && active) "\u2713 $label" else label, fontFamily = families?.getOrNull(index),
-                        textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+    val names = stringArrayResource(labels)
+    // Rows of equal-width chips, so long lists wrap instead of squeezing every label.
+    Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        names.indices.chunked(perRow).forEach { row ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (index in row) {
+                    val active = selected == index
+                    val palette = if (palettes) StampPalette.entries[index] else null
+                    Surface(
+                        modifier = Modifier.weight(1f).fillMaxHeight().selectable(active, role = Role.RadioButton) { onSelect(index) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = palette?.let { Color(it.background) } ?: if (active) colors.primary else colors.surfaceContainer,
+                        contentColor = palette?.let { Color(it.text) } ?: if (active) colors.onPrimary else colors.onSurface,
+                    ) {
+                        Row(
+                            Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (locked(index)) LockIcon()
+                            Text(if (palettes && active) "\u2713 ${names[index]}" else names[index], fontFamily = families?.getOrNull(index),
+                                textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
                 }
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

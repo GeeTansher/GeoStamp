@@ -595,6 +595,8 @@ class BatchEditorTest {
         assertEquals(free, state.design)
         for (blocked in listOf(
             free.style.copy(palette = StampPalette.OCEAN), free.style.copy(template = StampTemplate.CARD),
+            free.style.copy(template = StampTemplate.TEXT), free.style.copy(palette = StampPalette.GOLD),
+            free.style.copy(font = StampFont.DISPLAY), free.style.copy(font = StampFont.SLAB),
             free.style.copy(brand = "Acme"), free.style.copy(showBadge = false),
         )) {
             editor.dismissNotice()
@@ -602,6 +604,10 @@ class BatchEditorTest {
             assertEquals(SaveNotice.STYLE_PREMIUM, state.notice)
             assertEquals(free, state.design)
         }
+        editor.dismissNotice()
+        editor.action(EditorAction.Locked(PremiumFeature.CUSTOM_FONT))
+        assertEquals(SaveNotice.FONT_PREMIUM, state.notice)
+        assertEquals(free, state.design)
 
         granted = setOf(PremiumFeature.ALL_STYLES)
         editor.action(EditorAction.Design(design))
