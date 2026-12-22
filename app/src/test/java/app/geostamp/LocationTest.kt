@@ -174,4 +174,29 @@ class LocationTest {
             controller.pause().stop().destroy()
         }
     }
+
+    @Test fun anAddressLineIsTidiedForTheStampNote() {
+        assertEquals("Mall Road, Nainital, Uttarakhand 263001, India", tidyAddress("  Mall Road,  Nainital,\nUttarakhand 263001, India ", 160))
+        assertEquals("Nainital, Uttarakhand", tidyAddress("5PQ8+X9 Nainital, Uttarakhand", 160))
+        assertEquals("Nainital", tidyAddress("7JVW52GR+2V, Nainital", 160))
+        assertEquals("5PQ8+X9", tidyAddress("5PQ8+X9", 160))
+        val long = (1..30).joinToString(", ") { "Street number $it" }
+        val cut = requireNotNull(tidyAddress(long, 160))
+        assertTrue(cut.length <= 160)
+        assertTrue(cut.endsWith("Street number ${cut.count { it == ',' } + 1}"))
+        assertNull(tidyAddress("   ", 160))
+    }
+
+    @Test fun anAddressWithoutAFormattedLineIsBuiltFromItsParts() {
+        val parts = android.location.Address(java.util.Locale.ENGLISH).apply {
+            thoroughfare = "Mall Road"
+            locality = "Nainital"
+            adminArea = "Uttarakhand"
+            postalCode = "263001"
+            countryName = "India"
+        }
+        assertEquals("Mall Road, Nainital, Uttarakhand, 263001, India", parts.readable())
+        parts.setAddressLine(0, "Mall Rd, Nainital 263001, India")
+        assertEquals("Mall Rd, Nainital 263001, India", parts.readable())
+    }
 }

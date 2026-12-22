@@ -2,11 +2,13 @@ package app.geostamp
 
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
+import app.geostamp.location.MapQuota
 import app.geostamp.location.Place
 import app.geostamp.location.PlacesDatabase
 import app.geostamp.stamp.PresetStore
 import app.geostamp.stamp.StampDesign
 import java.io.File
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -70,5 +72,25 @@ class SavedItemsTest {
         store.setFavorite("Gamma", false)
         assertEquals(listOf("alpha", "Gamma"), store.listing().names)
         assertEquals(2, store.names().size)
+    }
+
+    @Test fun mapQuotaCountsPerDayStartsOverTomorrowAndIgnoresADamagedFile() {
+        var day = LocalDate.of(2026, 12, 22)
+        val file = File(folder.root, "map-quota.txt")
+        val quota = MapQuota(file) { day }
+        assertEquals(0, quota.used())
+        quota.record()
+        quota.record()
+        assertEquals(2, quota.used())
+        assertEquals(2, MapQuota(file) { day }.used())
+        day = day.plusDays(1)
+        assertEquals(0, quota.used())
+        quota.record()
+        assertEquals(1, quota.used())
+
+        file.writeText("garbage")
+        assertEquals(0, quota.used())
+        quota.record()
+        assertEquals(1, quota.used())
     }
 }

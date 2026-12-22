@@ -35,11 +35,13 @@ import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorState
 
 @Composable
-internal fun Welcome(state: EditorState, onPick: (PhotoRequest) -> Unit, onAction: (EditorAction) -> Unit) {
+internal fun Welcome(
+    state: EditorState, onPick: (PhotoRequest) -> Unit, onAction: (EditorAction) -> Unit, debugPlan: DebugPlan? = null,
+) {
     var library by rememberSaveable { mutableStateOf<Library?>(null) }
     var help by rememberSaveable { mutableStateOf(false) }
     library?.let { LibraryDialog(it, state, onAction, onPick) { library = null } }
-    if (help) HelpDialog { help = false }
+    if (help) HelpDialog({ help = false }, debugPlan)
     val actions: @Composable (Modifier) -> Unit = { modifier ->
         PhotoActions(state, onPick, onAction, { library = it }, modifier)
     }

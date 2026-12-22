@@ -261,6 +261,23 @@
     <string name="help_more_projects">Projects: your work is saved as you go, so you can continue later.</string>
     <string name="help_more_multiple">Multiple photos: edit in bulk and save them as a PDF.</string>
     <string name="help_privacy_title">Your privacy</string>
-    <string name="help_privacy">Photos stay on your phone. Only coordinates are sent, and only when you tap Add map.</string>
+    <string name="help_privacy">Photos stay on your phone. Coordinates are sent only when you tap Add map or Get address.</string>
     <string name="got_it">Got it</string>
+    <string name="premium">Premium</string>
+    <string name="style_premium">That’s a Premium style. The free plan has the Classic and Simple templates, Ink and Paper colours, and the GeoStamp badge.</string>
+    <string name="branding_premium">Your own logo and brand name are part of Premium. Free stamps show the GeoStamp badge.</string>
+    <string name="place_limit">Location limit on the free plan: %1$d. Delete one or go Premium to save more.</string>
+    <string name="preset_limit">Preset limit on the free plan: %1$d. Delete one or go Premium to save more.</string>
+    <string name="map_daily_free">Daily limit for new maps reached on the free plan (%1$d). Maps you already added still work. Try again tomorrow or go Premium.</string>
+    <string name="map_daily_premium">Daily limit for new maps reached (%1$d). Maps you already added still work. Try again tomorrow.</string>
+    <string name="batch_capped">Batch limit: %1$d. Only the first photos you picked are used.</string>
+    <string name="places_free_plan">Free plan locations: %2$d/%1$d. Go Premium for unlimited locations.</string>
+    <string name="presets_free_plan">Free plan presets: %2$d/%1$d. Go Premium for unlimited presets.</string>
+    <string name="debug_free_plan">Test as free plan (debug builds only)</string>
+    <string name="place_location_denied">Location access denied. You can type the coordinates instead.</string>
+    <string name="place_location_failed">Couldn’t get your location. Turn on location services and try again, or type the coordinates.</string>
+    <string name="get_address">Get address</string>
+    <string name="finding_address">Finding address…</string>
+    <string name="address_filled">Address added to your note. You can edit it in Details.</string>
+    <string name="address_failed">Couldn’t find an address for this spot. Check your internet and try again, or type it yourself.</string>
 </resources>

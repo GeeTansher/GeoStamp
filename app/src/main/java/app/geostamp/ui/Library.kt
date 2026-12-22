@@ -23,8 +23,12 @@ import app.geostamp.R
 import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorState
 import app.geostamp.editor.PendingApply
+import app.geostamp.editor.Point
 import app.geostamp.editor.isCoordinate
 import app.geostamp.location.Place
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 internal enum class Library { LOCATIONS, PRESETS, PROJECTS }
 
@@ -52,8 +56,8 @@ internal fun LibraryDialog(
 ) {
     var applying by remember { mutableStateOf<PendingApply?>(null) }
     when (open) {
-        Library.LOCATIONS -> LocationsDialog(state.places, onAction, { applying = it }, close)
-        Library.PRESETS -> PresetsDialog(state.presets, state.favoritePresets, onAction, { applying = it }, close)
+        Library.LOCATIONS -> LocationsDialog(state.places, state.placeLimit, onAction, { applying = it }, close)
+        Library.PRESETS -> PresetsDialog(state.presets, state.favoritePresets, state.presetLimit, onAction, { applying = it }, close)
         Library.PROJECTS -> ProjectsDialog(state, onAction, close)
     }
     applying?.let { item ->
@@ -69,6 +73,7 @@ internal fun LibraryDialog(
 @Composable
 private fun LocationsDialog(
     places: List<Place>,
+    limit: Int?,
     onAction: (EditorAction) -> Unit,
     onApply: (PendingApply) -> Unit,
     close: () -> Unit,
@@ -85,6 +90,10 @@ private fun LocationsDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.add_location))
+                }
+                limit?.let {
+                    Text(stringResource(R.string.places_free_plan, it, places.size), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (places.isEmpty()) {
                     Text(stringResource(R.string.no_places_home), style = MaterialTheme.typography.bodyMedium)
@@ -137,8 +146,49 @@ private fun PlaceFormDialog(initial: Place?, places: List<Place>, onAction: (Edi
     var address by rememberSaveable { mutableStateOf(initial?.address.orEmpty()) }
     var latitude by rememberSaveable { mutableStateOf(initial?.latitude.orEmpty()) }
     var longitude by rememberSaveable { mutableStateOf(initial?.longitude.orEmpty()) }
+    // The text this dialog wrote itself; only that, or an empty field, is replaced without being asked.
+    var autoAddress by rememberSaveable { mutableStateOf("") }
+    var finding by remember { mutableStateOf(false) }
+    var addressFailed by remember { mutableStateOf(false) }
+    var search by remember { mutableStateOf<Job?>(null) }
+    val addresses = LocalAddressLookup.current
+    val scope = rememberCoroutineScope()
     val place = Place(name, address, latitude, longitude)
     val taken = places.any { it.name.equals(name.trim(), ignoreCase = true) && !it.name.equals(initial?.name, ignoreCase = true) }
+    val point = if (latitude.isCoordinate(90) && longitude.isCoordinate(180)) Point(latitude.trim(), longitude.trim()) else null
+    fun cancelSearch() {
+        search?.cancel()
+        finding = false
+    }
+    fun findAddress(target: Point, replace: Boolean) {
+        search?.cancel()
+        finding = true
+        addressFailed = false
+        search = scope.launch {
+            val found = try {
+                addresses.find(target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            finding = false
+            when {
+                found == null -> addressFailed = true
+                replace || address.isBlank() || address == autoAddress -> {
+                    address = found
+                    autoAddress = found
+                }
+            }
+        }
+    }
+    val fix = rememberDeviceFix(
+        latitude, longitude, denied = R.string.place_location_denied, failed = R.string.place_location_failed,
+    ) { found ->
+        latitude = found.latitude
+        longitude = found.longitude
+        findAddress(found, replace = false)
+    }
     AlertDialog(
         onDismissRequest = close,
         title = { Text(stringResource(if (initial == null) R.string.add_location else R.string.edit_location)) },
@@ -157,10 +207,27 @@ private fun PlaceFormDialog(initial: Place?, places: List<Place>, onAction: (Edi
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     onValueChange = { if (it.isValidNote()) address = it },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CoordinateField(R.string.latitude, latitude, 90, latitude.isCoordinate(90), Modifier.weight(1f)) { latitude = it }
-                    CoordinateField(R.string.longitude, longitude, 180, longitude.isCoordinate(180), Modifier.weight(1f)) { longitude = it }
+                FilledTonalButton(onClick = fix.toggle, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(if (fix.locating) R.string.cancel_location else R.string.use_location))
                 }
+                if (fix.locating) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (fix.error != 0) Text(stringResource(fix.error), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CoordinateField(R.string.latitude, latitude, 90, latitude.isCoordinate(90), Modifier.weight(1f)) {
+                        latitude = it
+                        cancelSearch()
+                    }
+                    CoordinateField(R.string.longitude, longitude, 180, longitude.isCoordinate(180), Modifier.weight(1f)) {
+                        longitude = it
+                        cancelSearch()
+                    }
+                }
+                OutlinedButton(
+                    onClick = { point?.let { findAddress(it, replace = true) } },
+                    enabled = point != null && !finding, modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(if (finding) R.string.finding_address else R.string.get_address)) }
+                if (finding) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (addressFailed) Text(stringResource(R.string.address_failed), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = {
@@ -180,6 +247,7 @@ private fun PlaceFormDialog(initial: Place?, places: List<Place>, onAction: (Edi
 private fun PresetsDialog(
     presets: List<String>,
     favorites: Set<String>,
+    limit: Int?,
     onAction: (EditorAction) -> Unit,
     onApply: (PendingApply) -> Unit,
     close: () -> Unit,
@@ -192,6 +260,10 @@ private fun PresetsDialog(
         title = { Text(stringResource(R.string.presets_title, presets.size)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                limit?.let {
+                    Text(stringResource(R.string.presets_free_plan, it, presets.size), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (presets.isEmpty()) {
                     Text(stringResource(R.string.no_presets), style = MaterialTheme.typography.bodyMedium)
                 } else {

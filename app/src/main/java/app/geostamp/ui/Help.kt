@@ -12,9 +12,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.geostamp.R
 
+// Debug builds only: pretend to be on the free plan so its limits can be tried before billing exists.
+class DebugPlan(val free: Boolean, val onChange: (Boolean) -> Unit)
+
 // A short, friendly tour for first-time users: what the app does, how, and what happens to their data.
 @Composable
-internal fun HelpDialog(close: () -> Unit) {
+internal fun HelpDialog(close: () -> Unit, debugPlan: DebugPlan? = null) {
     AlertDialog(
         onDismissRequest = close,
         title = { Text(stringResource(R.string.help_title)) },
@@ -33,6 +36,12 @@ internal fun HelpDialog(close: () -> Unit) {
                 }
                 HelpSection(R.string.help_privacy_title) {
                     Text(stringResource(R.string.help_privacy), style = MaterialTheme.typography.bodyMedium)
+                }
+                if (debugPlan != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.debug_free_plan), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        Switch(debugPlan.free, debugPlan.onChange)
+                    }
                 }
             }
         },

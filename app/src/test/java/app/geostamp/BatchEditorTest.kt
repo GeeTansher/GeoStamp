@@ -9,8 +9,11 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import app.geostamp.access.FeatureAccess
+import app.geostamp.access.PlanLimits
 import app.geostamp.access.PremiumFeature
 import app.geostamp.editor.*
+import app.geostamp.location.AddressLookup
+import app.geostamp.location.MapQuota
 import app.geostamp.location.Place
 import app.geostamp.location.Places
 import app.geostamp.location.PlacesDatabase
@@ -30,6 +33,7 @@ import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -55,6 +59,12 @@ class BatchEditorTest {
     private lateinit var editor: EditorViewModel
     private val state get() = editor.state.value
     private var batchGranted = true
+    private var mapDownloads = 0
+    private var findAddress: suspend (Point) -> String? = { null }
+    private var granted = setOf(
+        PremiumFeature.ALL_STYLES, PremiumFeature.CUSTOM_FONT, PremiumFeature.CUSTOM_BRANDING,
+        PremiumFeature.UNLIMITED_PLACES, PremiumFeature.UNLIMITED_PRESETS, PremiumFeature.MORE_MAPS,
+    )
     private val projectStore by lazy {
         ProjectStore(folder.root, object : ProjectHooks {
             override fun thumbnail(uri: Uri) = createBitmap(48, 48)
@@ -74,14 +84,17 @@ class BatchEditorTest {
     ) {
         val resolver = app.contentResolver
         val maps = StaticMaps(folder.root) {
+            mapDownloads++
             ByteArrayOutputStream().also {
                 createBitmap(384, 384).compress(Bitmap.CompressFormat.PNG, 100, it)
             }.toByteArray()
         }
         editor = EditorViewModel(
             restored ?: SavedStateHandle(), PhotoExporter(resolver, PhotoDecoder(resolver), app.resources.geoStampLogo()),
-            PresetStore(folder.root), places, projectStore, maps,
-            FeatureAccess { it == PremiumFeature.BATCH_PHOTOS && batchGranted }, PhotoReport(app, PhotoDecoder(resolver)), read,
+            PresetStore(folder.root), places, projectStore, maps, MapQuota(File(folder.root, "map-quota.txt")),
+            AddressLookup { findAddress(it) },
+            FeatureAccess { if (it == PremiumFeature.BATCH_PHOTOS) batchGranted else it in granted },
+            PhotoReport(app, PhotoDecoder(resolver)), read,
         ) { error("No font requested") }
         if (restored == null) editor.selectBatch(photos + photos.first())
         editor.awaitReady()
@@ -528,6 +541,177 @@ class BatchEditorTest {
         newProject("Four")
         assertTrue(state.projectKept)
         saveProjectNow(2)
+    }
+
+    @Test fun theFreePlanCapsLocationsAndPresetsButReplacingIsAlwaysAllowed() {
+        val db = Room.inMemoryDatabaseBuilder(app, PlacesDatabase::class.java).build()
+        try {
+            granted = emptySet()
+            openBatch(places = db.places())
+            repeat(PlanLimits.FREE_PLACES) { index ->
+                editor.action(EditorAction.AddPlace(Place("Spot $index", "", "1", "1")))
+                awaitUntil { state.places.size == index + 1 }
+            }
+            editor.dismissNotice()
+            editor.action(EditorAction.AddPlace(Place("One too many", "", "1", "1")))
+            awaitUntil { state.notice == SaveNotice.PLACE_LIMIT }
+            assertEquals(PlanLimits.FREE_PLACES, state.places.size)
+
+            editor.dismissNotice()
+            editor.action(EditorAction.Details(state.details.copy(latitude = "3", longitude = "4", showCoordinates = true)))
+            editor.action(EditorAction.SavePlace("Renamed", replacing = "Spot 0"))
+            awaitUntil { state.notice == SaveNotice.PLACE_SAVED }
+            awaitUntil { state.places.any { it.name == "Renamed" } }
+            assertEquals(PlanLimits.FREE_PLACES, state.places.size)
+            editor.dismissNotice()
+            editor.action(EditorAction.SavePlace("Brand new"))
+            awaitUntil { state.notice == SaveNotice.PLACE_LIMIT }
+            granted = setOf(PremiumFeature.UNLIMITED_PLACES)
+            editor.action(EditorAction.SavePlace("Brand new"))
+            awaitUntil { state.places.size == PlanLimits.FREE_PLACES + 1 }
+
+            repeat(PlanLimits.FREE_PRESETS) { index ->
+                editor.action(EditorAction.SavePreset("Look $index"))
+                awaitUntil { state.presets.size == index + 1 && !state.updatingDesign }
+            }
+            editor.dismissNotice()
+            editor.action(EditorAction.SavePreset("Look 4"))
+            assertEquals(SaveNotice.PRESET_LIMIT, state.notice)
+            editor.dismissNotice()
+            editor.action(EditorAction.SavePreset("Look 0"))
+            awaitUntil { state.notice == SaveNotice.PRESET_SAVED }
+            assertEquals(PlanLimits.FREE_PRESETS, state.presets.size)
+        } finally {
+            editor.viewModelScope.cancel()
+            db.close()
+        }
+    }
+
+    @Test fun theFreePlanBlocksPremiumLooksAndTheirExportButKeepsTheFreeLooksOpen() {
+        granted = emptySet()
+        openBatch()
+        val free = state.design.copy(style = StampStyle(StampTemplate.SIMPLE, StampPalette.PAPER))
+        editor.action(EditorAction.Design(free))
+        assertEquals(free, state.design)
+        for (blocked in listOf(
+            free.style.copy(palette = StampPalette.OCEAN), free.style.copy(template = StampTemplate.CARD),
+            free.style.copy(brand = "Acme"), free.style.copy(showBadge = false),
+        )) {
+            editor.dismissNotice()
+            editor.action(EditorAction.Design(free.copy(style = blocked)))
+            assertEquals(SaveNotice.STYLE_PREMIUM, state.notice)
+            assertEquals(free, state.design)
+        }
+
+        granted = setOf(PremiumFeature.ALL_STYLES)
+        editor.action(EditorAction.Design(design))
+        assertEquals(design, state.design)
+        granted = emptySet()
+        editor.dismissNotice()
+        editor.action(EditorAction.Design(design.copy(style = design.style.copy(textScale = 1.2f))))
+        assertNull(state.notice)
+        editor.action(EditorAction.SaveBatch())
+        assertEquals(SaveNotice.STYLE_PREMIUM, state.notice)
+        assertFalse(state.saving)
+        editor.dismissNotice()
+        editor.save()
+        assertEquals(SaveNotice.STYLE_PREMIUM, state.notice)
+    }
+
+    @Test fun newMapsAreMeteredPerDayWhileMapsAlreadyOnThePhoneAreFree() {
+        granted = emptySet()
+        openBatch()
+        fun addMap(latitude: Int) {
+            editor.action(EditorAction.Details(state.details.copy(latitude = "$latitude", longitude = "10", showCoordinates = true)))
+            editor.action(EditorAction.ToggleMap)
+            editor.awaitReady()
+        }
+        for (latitude in 1..PlanLimits.FREE_MAPS_PER_DAY) {
+            addMap(latitude)
+            assertNotNull(state.draft.media?.map)
+        }
+        assertEquals(PlanLimits.FREE_MAPS_PER_DAY, mapDownloads)
+
+        addMap(50)
+        assertEquals(SaveNotice.MAP_DAILY, state.notice)
+        assertNull(state.draft.media?.map)
+        editor.dismissNotice()
+        addMap(1)
+        assertNotNull(state.draft.media?.map)
+        assertEquals(PlanLimits.FREE_MAPS_PER_DAY, mapDownloads)
+
+        granted = setOf(PremiumFeature.MORE_MAPS)
+        addMap(50)
+        assertNotNull(state.draft.media?.map)
+        assertEquals(PlanLimits.FREE_MAPS_PER_DAY + 1, mapDownloads)
+    }
+
+    @Test fun aBatchIsCappedAtTheMaximumWithANotice() {
+        openBatch(read = { details(photos.first()) })
+        editor.action(EditorAction.GoHome)
+        val many = (1..PlanLimits.MAX_BATCH + 5).map { Uri.parse("content://test/many/$it") }
+        editor.selectBatch(many)
+        editor.awaitReady()
+        assertEquals(many.take(PlanLimits.MAX_BATCH), state.batch)
+        assertEquals(SaveNotice.BATCH_CAPPED, state.notice)
+    }
+
+    @Test fun myLocationFillsAnEmptyNoteWithItsAddressButNeverOverwritesACaptionTheUserTyped() {
+        openBatch()
+        var address = "Mall Road, Nainital"
+        findAddress = { address }
+        editor.action(EditorAction.UseDevice(Point("29.391000", "79.456000")))
+        awaitUntil { state.details.note.isNotEmpty() }
+        assertEquals("Mall Road, Nainital", state.details.note)
+        assertEquals(SaveNotice.ADDRESS_FILLED, state.notice)
+        assertEquals(CoordinateSource.DEVICE, state.details.coordinateSource)
+        assertFalse(state.lookingUpAddress)
+
+        address = "Bhimtal Road, Bhimtal"
+        editor.action(EditorAction.UseDevice(Point("29.345000", "79.563000")))
+        awaitUntil { state.details.note == "Bhimtal Road, Bhimtal" }
+
+        editor.action(EditorAction.Details(state.details.copy(note = "Site visit")))
+        address = "Haldwani"
+        editor.action(EditorAction.UseDevice(Point("29.220000", "79.513000")))
+        awaitUntil { !state.lookingUpAddress }
+        assertEquals("Site visit", state.details.note)
+        assertNull(state.notice)
+        assertEquals("29.220000", state.details.latitude)
+
+        editor.action(EditorAction.FillAddress)
+        awaitUntil { state.details.note == "Haldwani" }
+        editor.action(EditorAction.Undo)
+        assertEquals("Site visit", state.details.note)
+    }
+
+    @Test fun anAddressThatArrivesLateOrNotAtAllNeverTouchesTheStamp() {
+        openBatch()
+        val main = shadowOf(Looper.getMainLooper())
+        val late = CompletableDeferred<String?>()
+        findAddress = { late.await() }
+        editor.action(EditorAction.UseDevice(Point("29.391000", "79.456000")))
+        assertTrue(state.lookingUpAddress)
+        editor.action(EditorAction.Details(state.details.copy(latitude = "12")))
+        assertFalse(state.lookingUpAddress)
+        late.complete("Stale address")
+        main.idle()
+        assertEquals("", state.details.note)
+
+        val other = CompletableDeferred<String?>()
+        findAddress = { other.await() }
+        editor.action(EditorAction.UseDevice(Point("29.391000", "79.456000")))
+        show(photos[1])
+        assertFalse(state.lookingUpAddress)
+        other.complete("Wrong photo")
+        main.idle()
+        assertEquals("", state.details.note)
+
+        findAddress = { null }
+        editor.action(EditorAction.UseDevice(Point("29.391000", "79.456000")))
+        awaitUntil { state.notice == SaveNotice.ADDRESS_FAILED }
+        assertEquals("", state.details.note)
+        assertEquals("29.391000", state.details.latitude)
     }
 
     @Test fun aPhotoThatIsGoneIsReplacedKeepingItsDetailsItsPlaceAndItsProject() {

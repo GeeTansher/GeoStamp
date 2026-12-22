@@ -78,6 +78,9 @@ internal class BatchDrafts(
         stamps.replaceAll { _, draft -> draft.copy(design = design) }
     }
 
+    // Every design an export would use, including the one given to photos that haven't been opened yet.
+    fun designs(): Set<StampDesign> = stamps.values.mapTo(mutableSetOf(initialDesign)) { it.design }
+
     // A saved location chosen before the photos were opened: photos still to be read get it as they resolve.
     private var placed: Place? = null
 

@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -24,6 +25,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview as ComposePreview
 import androidx.compose.ui.unit.dp
 import app.geostamp.R
+import app.geostamp.access.PremiumFeature
+import app.geostamp.access.free
 import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorState
 import app.geostamp.stamp.*
@@ -60,10 +63,11 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
     }
     when (section) {
         0 -> {
-            Choices(R.array.templates, style.template.ordinal) {
+            val styles = PremiumFeature.ALL_STYLES in state.unlocked
+            Choices(R.array.templates, style.template.ordinal, locked = { !styles && !StampTemplate.entries[it].free }) {
                 change(style.copy(template = StampTemplate.entries[it]))
             }
-            Choices(R.array.palettes, style.palette.ordinal, palettes = true) {
+            Choices(R.array.palettes, style.palette.ordinal, palettes = true, locked = { !styles && !StampPalette.entries[it].free }) {
                 change(style.copy(palette = StampPalette.entries[it]))
             }
             Choices(R.array.fonts, if (design.customFont == null) style.font.ordinal else -1, families = fontFamilies) {
@@ -72,6 +76,10 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
             TextButton(onClick = {
                 fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "application/octet-stream"))
             }, enabled = !state.busy) {
+                if (PremiumFeature.CUSTOM_FONT !in state.unlocked) {
+                    LockIcon()
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(stringResource(if (design.customFont == null) R.string.import_font else R.string.change_font))
             }
             Adjustment(R.string.text_size, style.textScale, StampStyle.TEXT_RANGE, finish) {
@@ -96,6 +104,16 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
             }
         }
         2 -> {
+            val customised = design.logo != null || style.brand.isNotBlank() || !style.showBadge
+            if (PremiumFeature.CUSTOM_BRANDING !in state.unlocked && !customised) {
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LockIcon()
+                        Text(stringResource(R.string.branding_premium), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                return
+            }
             StampSwitch(R.string.show_badge, style.showBadge) { change(style.copy(showBadge = it)) }
             if (!style.showBadge) return
             OutlinedTextField(
@@ -125,7 +143,8 @@ fun StyleControls(state: EditorState, onAction: (EditorAction) -> Unit, onPickLo
 
 @Composable
 private fun Choices(
-    labels: Int, selected: Int, palettes: Boolean = false, families: List<FontFamily>? = null, onSelect: (Int) -> Unit,
+    labels: Int, selected: Int, palettes: Boolean = false, families: List<FontFamily>? = null,
+    locked: (Int) -> Boolean = { false }, onSelect: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -138,13 +157,23 @@ private fun Choices(
                 color = palette?.let { Color(it.background) } ?: if (active) colors.primary else colors.surfaceContainer,
                 contentColor = palette?.let { Color(it.text) } ?: if (active) colors.onPrimary else colors.onSurface,
             ) {
-                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                Row(
+                    Modifier.heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (locked(index)) LockIcon()
                     Text(if (palettes && active) "\u2713 $label" else label, fontFamily = families?.getOrNull(index),
                         textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun LockIcon() {
+    Icon(painterResource(R.drawable.ic_lock), stringResource(R.string.premium), Modifier.size(14.dp))
 }
 
 @Composable
@@ -170,6 +199,10 @@ private fun PresetControls(state: EditorState, onAction: (EditorAction) -> Unit)
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     val clean = name.trim()
     Text(stringResource(R.string.preset_hint), style = MaterialTheme.typography.bodySmall)
+    state.presetLimit?.let {
+        Text(stringResource(R.string.presets_free_plan, it, state.presets.size), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = name, singleLine = true, modifier = Modifier.weight(1f),

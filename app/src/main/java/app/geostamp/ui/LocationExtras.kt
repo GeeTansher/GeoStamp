@@ -33,9 +33,17 @@ fun LocationExtras(state: EditorState, onAction: (EditorAction) -> Unit) {
             CoordinateSource.PHOTO -> R.string.location_photo
         }), style = MaterialTheme.typography.bodySmall)
         val naming = rememberSaveable { mutableStateOf(false) }
-        OutlinedButton(onClick = { naming.value = true }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.save_location))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(
+                modifier = Modifier.weight(1f), enabled = !state.busy && !state.lookingUpAddress, contentPadding = PaddingValues(8.dp),
+                onClick = { onAction(EditorAction.FillAddress) },
+            ) { Text(stringResource(if (state.lookingUpAddress) R.string.finding_address else R.string.get_address)) }
+            OutlinedButton(
+                modifier = Modifier.weight(1f), enabled = !state.busy, contentPadding = PaddingValues(8.dp),
+                onClick = { naming.value = true },
+            ) { Text(stringResource(R.string.save_location)) }
         }
+        if (state.lookingUpAddress) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (naming.value) {
             val applied = state.places.firstOrNull { it.name.equals(details.place, ignoreCase = true) }
             SavePlaceDialog(

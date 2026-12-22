@@ -32,6 +32,8 @@ import androidx.compose.ui.tooling.preview.Preview as ComposePreview
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import app.geostamp.R
+import app.geostamp.access.PlanLimits
+import app.geostamp.access.PremiumFeature
 import app.geostamp.editor.Draft
 import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorState
@@ -49,39 +51,21 @@ fun EditorScreen(
     onAction: (EditorAction) -> Unit,
     onSave: () -> Unit,
     onDismissNotice: () -> Unit,
+    debugPlan: DebugPlan? = null,
 ) {
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     state.notice?.let { notice ->
-        val message = if (notice == SaveNotice.PROJECT_LIMIT) {
-            stringResource(R.string.project_limit, state.projectLimit ?: 0)
-        } else stringResource(
-            when (notice) {
-                SaveNotice.GALLERY -> R.string.saved_gallery
-                SaveNotice.DOCUMENT -> R.string.saved_document
-                SaveNotice.REPORT -> R.string.report_saved
-                SaveNotice.REPORT_INVALID -> R.string.report_invalid
-                SaveNotice.REPORT_FAILED -> R.string.report_failed
-                SaveNotice.TOO_LARGE -> R.string.too_large
-                SaveNotice.FAILED -> R.string.save_failed
-                SaveNotice.FONT_FAILED -> R.string.font_failed
-                SaveNotice.PRESET_FAILED -> R.string.preset_failed
-                SaveNotice.PRESET_SAVED -> R.string.preset_saved
-                SaveNotice.PLACE_SAVED -> R.string.place_saved
-                SaveNotice.PLACE_FAILED -> R.string.place_failed
-                SaveNotice.PLACE_EXISTS -> R.string.place_exists
-                SaveNotice.MAP_FAILED -> R.string.map_failed
-                SaveNotice.MAP_LIMIT -> R.string.map_limit
-                SaveNotice.STYLE_COPIED -> R.string.style_copied
-                SaveNotice.APPLIED_ALL -> R.string.applied_all
-                SaveNotice.SAVED_ITEM_APPLIED -> R.string.saved_item_applied
-                SaveNotice.BATCH_PREMIUM -> R.string.batch_premium
-                SaveNotice.PROJECT_LIMIT -> R.string.project_limit
-                SaveNotice.PROJECT_FAILED -> R.string.project_failed
-                SaveNotice.PROJECT_UNREADABLE -> R.string.project_unreadable
-                SaveNotice.MAPS_REFETCH -> R.string.maps_refetch
-            },
-        )
+        val message = when (notice) {
+            SaveNotice.PROJECT_LIMIT -> stringResource(R.string.project_limit, state.projectLimit ?: 0)
+            SaveNotice.PLACE_LIMIT -> stringResource(R.string.place_limit, PlanLimits.FREE_PLACES)
+            SaveNotice.PRESET_LIMIT -> stringResource(R.string.preset_limit, PlanLimits.FREE_PRESETS)
+            SaveNotice.BATCH_CAPPED -> stringResource(R.string.batch_capped, PlanLimits.MAX_BATCH)
+            SaveNotice.MAP_DAILY -> if (PremiumFeature.MORE_MAPS in state.unlocked) {
+                stringResource(R.string.map_daily_premium, PlanLimits.PREMIUM_MAPS_PER_DAY)
+            } else stringResource(R.string.map_daily_free, PlanLimits.FREE_MAPS_PER_DAY)
+            else -> stringResource(plainMessage(notice))
+        }
         val saved = state.savedCopy
         if (notice == SaveNotice.REPORT && saved != null) {
             AlertDialog(
@@ -113,7 +97,7 @@ fun EditorScreen(
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.safeDrawingPadding().imePadding(), contentAlignment = Alignment.TopCenter) {
             if (state.photo == null) {
-                Welcome(state, onPick, onAction)
+                Welcome(state, onPick, onAction, debugPlan)
             } else {
                 val preview = key(state.photo, state.attempt) { loadPreview(state.photo, decoder) }
                 if (preview is Preview.Error) {
@@ -151,6 +135,37 @@ fun EditorScreen(
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
     }
+}
+
+// Notices whose text has no numbers; the ones with limits are formatted by the caller.
+private fun plainMessage(notice: SaveNotice): Int = when (notice) {
+    SaveNotice.GALLERY -> R.string.saved_gallery
+    SaveNotice.DOCUMENT -> R.string.saved_document
+    SaveNotice.REPORT -> R.string.report_saved
+    SaveNotice.REPORT_INVALID -> R.string.report_invalid
+    SaveNotice.REPORT_FAILED -> R.string.report_failed
+    SaveNotice.TOO_LARGE -> R.string.too_large
+    SaveNotice.FAILED -> R.string.save_failed
+    SaveNotice.FONT_FAILED -> R.string.font_failed
+    SaveNotice.PRESET_FAILED -> R.string.preset_failed
+    SaveNotice.PRESET_SAVED -> R.string.preset_saved
+    SaveNotice.PLACE_SAVED -> R.string.place_saved
+    SaveNotice.PLACE_FAILED -> R.string.place_failed
+    SaveNotice.PLACE_EXISTS -> R.string.place_exists
+    SaveNotice.MAP_FAILED -> R.string.map_failed
+    SaveNotice.MAP_LIMIT -> R.string.map_limit
+    SaveNotice.STYLE_COPIED -> R.string.style_copied
+    SaveNotice.APPLIED_ALL -> R.string.applied_all
+    SaveNotice.SAVED_ITEM_APPLIED -> R.string.saved_item_applied
+    SaveNotice.BATCH_PREMIUM -> R.string.batch_premium
+    SaveNotice.PROJECT_FAILED -> R.string.project_failed
+    SaveNotice.PROJECT_UNREADABLE -> R.string.project_unreadable
+    SaveNotice.MAPS_REFETCH -> R.string.maps_refetch
+    SaveNotice.STYLE_PREMIUM -> R.string.style_premium
+    SaveNotice.ADDRESS_FILLED -> R.string.address_filled
+    SaveNotice.ADDRESS_FAILED -> R.string.address_failed
+    SaveNotice.PROJECT_LIMIT, SaveNotice.PLACE_LIMIT, SaveNotice.PRESET_LIMIT, SaveNotice.MAP_DAILY,
+    SaveNotice.BATCH_CAPPED -> throw IllegalArgumentException("Formatted by the caller")
 }
 
 @Composable

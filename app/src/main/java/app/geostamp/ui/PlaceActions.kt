@@ -20,47 +20,62 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import app.geostamp.R
 import app.geostamp.editor.EditorAction
 import app.geostamp.editor.EditorState
+import app.geostamp.editor.Point
+import app.geostamp.location.AddressLookup
 import app.geostamp.location.Place
 import app.geostamp.location.currentPoint
 import app.geostamp.location.hasPermission
 
+// The activity provides the real address finder; previews and tests that don't provide one never find an address.
+val LocalAddressLookup = staticCompositionLocalOf { AddressLookup { null } }
+
+// The phone's current position, asked for on demand. `resetOn` cancels a search in progress when the form changes.
+internal class DeviceFix(val locating: Boolean, val error: Int, val toggle: () -> Unit)
+
 @Composable
-fun PlaceActions(state: EditorState, onAction: (EditorAction) -> Unit) {
+internal fun rememberDeviceFix(vararg resetOn: Any?, denied: Int, failed: Int, onPoint: (Point) -> Unit): DeviceFix {
     val context = LocalContext.current
-    val owner = state.photo
-    var locating by remember(owner, state.details.latitude, state.details.longitude, state.details.showCoordinates) {
-        mutableStateOf(false)
-    }
-    var error by remember(owner) { mutableIntStateOf(0) }
-    var open by rememberSaveable { mutableStateOf(false) }
+    var locating by remember(*resetOn) { mutableStateOf(false) }
+    var error by remember(*resetOn) { mutableIntStateOf(0) }
+    val latest by rememberUpdatedState(onPoint)
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { permissions ->
-        if (permissions.values.any { it }) locating = true else error = R.string.location_denied
+        if (permissions.values.any { it }) locating = true else error = denied
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { locating = false }
     LaunchedEffect(locating) {
         if (locating) {
             val point = try { context.currentPoint() } catch (_: SecurityException) { null }
-            if (point == null) error = R.string.location_failed else onAction(EditorAction.UseDevice(point))
+            if (point == null) error = failed else latest(point)
             locating = false
         }
     }
+    return DeviceFix(locating, error) {
+        error = 0
+        if (locating) locating = false
+        else if (context.hasPermission(ACCESS_COARSE_LOCATION)) locating = true
+        else permission.launch(arrayOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION))
+    }
+}
+
+@Composable
+fun PlaceActions(state: EditorState, onAction: (EditorAction) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val fix = rememberDeviceFix(
+        state.photo, state.details.latitude, state.details.longitude, state.details.showCoordinates,
+        denied = R.string.location_denied, failed = R.string.location_failed,
+    ) { onAction(EditorAction.UseDevice(it)) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilledTonalButton(
             modifier = Modifier.weight(1f), enabled = !state.busy, contentPadding = PaddingValues(8.dp),
-            onClick = {
-                error = 0
-                if (locating) locating = false
-                else if (context.hasPermission(ACCESS_COARSE_LOCATION)) locating = true
-                else permission.launch(arrayOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION))
-            },
-        ) { Text(stringResource(if (locating) R.string.cancel_location else R.string.use_location)) }
+            onClick = fix.toggle,
+        ) { Text(stringResource(if (fix.locating) R.string.cancel_location else R.string.use_location)) }
         OutlinedButton(
-            onClick = { locating = false; open = true }, modifier = Modifier.weight(1f),
+            onClick = { open = true }, modifier = Modifier.weight(1f),
             enabled = !state.busy, contentPadding = PaddingValues(8.dp),
         ) { Text(stringResource(R.string.saved_places, state.places.size)) }
     }
-    if (locating) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (error != 0) Text(stringResource(error), color = MaterialTheme.colorScheme.error)
+    if (fix.locating) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (fix.error != 0) Text(stringResource(fix.error), color = MaterialTheme.colorScheme.error)
     if (open) PlacesDialog(state.places, onAction) { open = false }
 }
 

@@ -53,6 +53,9 @@ interface Places {
     @Query("UPDATE places SET name = :name, address = :address, latitude = :latitude, longitude = :longitude WHERE name = :previous")
     suspend fun update(previous: String, name: String, address: String, latitude: String, longitude: String): Int
 
+    @Query("SELECT COUNT(*) FROM places")
+    suspend fun count(): Int
+
     @Query("UPDATE places SET favorite = :favorite WHERE name = :name")
     suspend fun setFavorite(name: String, favorite: Boolean)
 

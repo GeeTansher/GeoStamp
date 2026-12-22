@@ -17,7 +17,7 @@ time, style the stamp, and export. No ready-made camera-app overlays, no copied 
 | **Stamp** | 3 templates, colour palettes, 3 bundled fonts (or import your own), text size, opacity, optional logo and badge |
 | **Placement** | Drag, scale and rotate the stamp, or snap it to a position. Stamp size follows the photo, so it looks right at any resolution |
 | **Details** | Place name, multi-line address or note, manual date and time with time zone |
-| **Location** | GPS, typed coordinates, optional map tile and QR code |
+| **Location** | GPS or typed coordinates, address auto-fill (the phone's own geocoder), optional map tile and QR code |
 | **Saved places** | Save a location with or without a title, replace or add, star favourites |
 | **Presets** | Save a stamp design and apply it to any photo, with search and favourites |
 | **Projects** | Work is auto-saved, so you can close the app and continue later. Missing photos can be re-selected |
@@ -62,7 +62,8 @@ GeoStamp/
 
 ## Privacy and storage
 
-- Photos stay on the device. Only coordinates are sent to the map Worker, and only if you use a map.
+- Photos stay on the device. Coordinates leave it only when you use them: a map goes through the map Worker, and
+  "Get address" asks the phone's own geocoder (Google's service on most phones). No photo is ever uploaded.
 - Projects store **references** to your photos, not copies, so they stay tiny (a small JSON file and a thumbnail).
   Camera shots are the one exception, since they have no gallery link.
 - Saved places and presets are backed up by Android Auto Backup. Projects, caches and map tiles are not.
@@ -110,7 +111,7 @@ npm test
 | Done | Next |
 |---|---|
 | Editor, stamps, presets, saved places, bulk editing, PDFs, sharing, projects, Help | Subscription and billing |
-| Free vs Premium checks in code (bulk photos, unlimited projects) | Paywall, store release |
+| Free vs Premium checks in code (bulk, projects, locations, presets, new maps per day, styles, branding) | Paywall, store release |
 
 Debug builds unlock all Premium features so everything can be tested. Free-plan limits are covered by unit tests.
 

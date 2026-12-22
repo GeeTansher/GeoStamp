@@ -1,13 +1,16 @@
 package app.geostamp.editor
 
 import android.database.sqlite.SQLiteConstraintException
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.geostamp.access.FeatureAccess
+import app.geostamp.access.PlanLimits
 import app.geostamp.access.PremiumFeature
+import app.geostamp.access.premiumFeatures
 import app.geostamp.photo.PhotoCrop
 import app.geostamp.location.*
 import app.geostamp.project.Project
@@ -54,11 +57,12 @@ data class EditorState(
     val places: List<Place> = emptyList(),
     val pending: PendingApply? = null,
     val projects: List<ProjectSummary> = emptyList(),
-    val projectLimit: Int? = null,
+    val unlocked: Set<PremiumFeature> = PremiumFeature.entries.toSet(),
     val projectKept: Boolean = false,
     val missing: Set<Uri> = emptySet(),
     val attempt: Int = 0,
     val loadingMap: Boolean = false,
+    val lookingUpAddress: Boolean = false,
     val updatingDesign: Boolean = false,
     val saving: Boolean = false,
     val edited: Boolean = false,
@@ -70,6 +74,11 @@ data class EditorState(
     val canSwitchPhoto get() = !saving && !updatingDesign
     val busy get() = !canSwitchPhoto || readingPhoto
     val projectBytes get() = projects.sumOf { it.bytes }
+
+    // Null means unlimited (Premium).
+    val projectLimit get() = PlanLimits.FREE_PROJECTS.takeUnless { PremiumFeature.UNLIMITED_PROJECTS in unlocked }
+    val placeLimit get() = PlanLimits.FREE_PLACES.takeUnless { PremiumFeature.UNLIMITED_PLACES in unlocked }
+    val presetLimit get() = PlanLimits.FREE_PRESETS.takeUnless { PremiumFeature.UNLIMITED_PRESETS in unlocked }
 }
 
 // A saved item chosen on the home screen; it is applied to the next photo or photos the user picks.
@@ -100,6 +109,7 @@ sealed interface EditorAction {
     data class DeleteProject(val id: String) : EditorAction
     data object PhotoUnavailable : EditorAction
     data class UseDevice(val point: Point) : EditorAction
+    data object FillAddress : EditorAction
     data object ToggleQr : EditorAction
     data object ToggleMap : EditorAction
     data class ImportFont(val uri: Uri) : EditorAction
@@ -119,6 +129,7 @@ enum class SaveNotice {
     PLACE_SAVED, PLACE_FAILED, PLACE_EXISTS, MAP_FAILED, MAP_LIMIT, STYLE_COPIED, APPLIED_ALL, SAVED_ITEM_APPLIED,
     BATCH_PREMIUM, REPORT, REPORT_INVALID, REPORT_FAILED,
     PROJECT_LIMIT, PROJECT_FAILED, PROJECT_UNREADABLE, MAPS_REFETCH,
+    PLACE_LIMIT, PRESET_LIMIT, MAP_DAILY, STYLE_PREMIUM, BATCH_CAPPED, ADDRESS_FILLED, ADDRESS_FAILED,
 }
 
 class EditorViewModel(
@@ -128,6 +139,8 @@ class EditorViewModel(
     private val places: Places,
     private val projects: ProjectStore,
     private val maps: StaticMaps,
+    private val mapQuota: MapQuota,
+    private val addresses: AddressLookup,
     private val access: FeatureAccess,
     private val reports: PhotoReport,
     private val readPhotoDetails: (Uri) -> StampDetails,
@@ -142,6 +155,10 @@ class EditorViewModel(
     private var batchDrafts: BatchDrafts? = null
     private var detailsJob: Job? = null
     private var mapJob: Job? = null
+    private var addressJob: Job? = null
+
+    // The address this editor wrote into the note itself; only that text may be replaced without being asked.
+    private var autoAddress: String? = null
     private var queued: Queued? = null
 
     // Projects are saved by a single writer thread, so a camera shot is always copied before its cache file is deleted.
@@ -158,7 +175,7 @@ class EditorViewModel(
     }
 
     init {
-        mutableState.update { it.copy(projectLimit = projectLimit()) }
+        refreshAccess()
         val project = savedState.get<String>("project")
         if (project != null) {
             mutableState.update { it.copy(readingPhoto = true) }
@@ -196,7 +213,24 @@ class EditorViewModel(
         }
     }
 
-    private fun projectLimit() = if (access.allows(PremiumFeature.UNLIMITED_PROJECTS)) null else FREE_PROJECTS
+    private fun projectLimit() = if (access.allows(PremiumFeature.UNLIMITED_PROJECTS)) null else PlanLimits.FREE_PROJECTS
+
+    // The UI shows locks and limits from this snapshot; call it whenever the user's plan may have changed.
+    fun refreshAccess() {
+        val granted = PremiumFeature.entries.filterTo(HashSet()) { access.allows(it) }
+        mutableState.update { if (it.unlocked == granted) it else it.copy(unlocked = granted) }
+    }
+
+    // True when the design uses something the plan doesn't include. `current` is what the photo already had.
+    private fun locked(design: StampDesign, current: StampDesign? = null): Boolean =
+        (design.premiumFeatures() - (current?.premiumFeatures().orEmpty())).any { !access.allows(it) }
+
+    private suspend fun placesFull() = !access.allows(PremiumFeature.UNLIMITED_PLACES) && places.count() >= PlanLimits.FREE_PLACES
+
+    private fun presetsFull() = !access.allows(PremiumFeature.UNLIMITED_PRESETS) && state.value.presets.size >= PlanLimits.FREE_PRESETS
+
+    // A stamp that was made with Premium looks (a saved project or preset) can still be opened, but not exported.
+    private fun exportLocked(): Boolean = (batchDrafts?.designs() ?: setOf(history.current.design)).any { locked(it) }
 
     fun select(uri: Uri?) = openPhoto(uri, null)
 
@@ -207,10 +241,12 @@ class EditorViewModel(
     }
 
     fun selectBatch(photos: List<Uri>) {
-        val batch = photos.distinct()
-        if (batch.size < 2) return select(batch.firstOrNull())
+        val picked = photos.distinct()
+        if (picked.size < 2) return select(picked.firstOrNull())
         if (!requestBatchAccess()) return
+        val batch = picked.take(PlanLimits.MAX_BATCH)
         openPhoto(batch.first(), null, batch)
+        if (batch.size < picked.size && state.value.batch == batch) notice(SaveNotice.BATCH_CAPPED)
     }
 
     fun captured(uri: Uri, time: Long) = openPhoto(uri, time)
@@ -292,6 +328,7 @@ class EditorViewModel(
             is PendingApply.Preset -> viewModelScope.launch {
                 try {
                     val design = withContext(Dispatchers.IO) { presets.load(item.name) }
+                    if (locked(design)) return@launch notice(SaveNotice.STYLE_PREMIUM)
                     queued = Queued.Style(design)
                     mutableState.update { it.copy(pending = item, notice = null) }
                 } catch (e: CancellationException) {
@@ -317,6 +354,7 @@ class EditorViewModel(
         deleteCapture(previous)
         detailsJob?.cancel()
         mapJob?.cancel()
+        resetAddress()
         batchDrafts = null
         savedState.remove<Uri>("photo")
         savedState["batch"] = ArrayList<Uri>()
@@ -325,7 +363,7 @@ class EditorViewModel(
         mutableState.update {
             EditorState(
                 presets = it.presets, favoritePresets = it.favoritePresets, places = it.places,
-                projects = it.projects, projectLimit = it.projectLimit, draft = history.current,
+                projects = it.projects, unlocked = it.unlocked, draft = history.current,
             )
         }
     }
@@ -333,6 +371,7 @@ class EditorViewModel(
     private fun showPhoto(uri: Uri, single: Draft? = null) {
         val batch = batchDrafts
         cancelMap()
+        resetAddress()
         detailsJob?.cancel()
         savedState["photo"] = uri
         val draft = single ?: batch?.preview(uri)
@@ -443,6 +482,7 @@ class EditorViewModel(
             val uris = project.photos.map { it.uri }
             detailsJob?.cancel()
             cancelMap()
+            resetAddress()
             queued = null
             projectId = id
             projectBlocked = false
@@ -498,6 +538,7 @@ class EditorViewModel(
         if (state.value.readingPhoto && event !is EditorAction.ShowPhoto) return
         if (batchDrafts != null && !requestBatchAccess()) return
         val draft = history.current
+        var lookup: Point? = null
         when (event) {
             is EditorAction.SaveBatch -> return saveBatch(event)
             is EditorAction.SaveReport -> return saveReport(event)
@@ -512,17 +553,24 @@ class EditorViewModel(
             EditorAction.CopyStyleToAll -> return applyToBatch(SaveNotice.STYLE_COPIED) { it.applyDesign(draft.design) }
             is EditorAction.Crop -> history.record(draft.copy(crop = event.value))
             is EditorAction.UsePlace -> history.record(draft.withDetails(event.place.applyTo(draft.details)))
-            is EditorAction.UseDevice -> history.record(draft.withDetails(draft.details.copy(
-                latitude = event.point.latitude, longitude = event.point.longitude,
-                showCoordinates = true, coordinateSource = CoordinateSource.DEVICE,
-            )))
+            is EditorAction.UseDevice -> {
+                history.record(draft.withDetails(draft.details.copy(
+                    latitude = event.point.latitude, longitude = event.point.longitude,
+                    showCoordinates = true, coordinateSource = CoordinateSource.DEVICE,
+                )))
+                lookup = event.point
+            }
+            EditorAction.FillAddress -> return fillAddress(draft.details.point ?: return, replace = true)
             is EditorAction.DeletePlace -> return placeTask { places.delete(event.place) }
             is EditorAction.SavePlace -> return placeTask {
                 val place = Place.from(draft.details, event.name)
                 val updated = event.replacing?.let {
                     places.update(it, place.name, place.address, place.latitude, place.longitude)
                 } ?: 0
-                if (updated == 0) places.add(place)
+                if (updated == 0) {
+                    if (placesFull()) return@placeTask notice(SaveNotice.PLACE_LIMIT)
+                    places.add(place)
+                }
                 notice(SaveNotice.PLACE_SAVED)
             }
             is EditorAction.ToggleFavoritePlace -> return placeTask {
@@ -532,6 +580,7 @@ class EditorViewModel(
                 presets.setFavorite(event.name, event.name !in presets.favorites())
             }
             is EditorAction.AddPlace -> return placeTask {
+                if (placesFull()) return@placeTask notice(SaveNotice.PLACE_LIMIT)
                 places.add(event.place.trimmed().also { require(it.valid) })
                 notice(SaveNotice.PLACE_SAVED)
             }
@@ -564,6 +613,7 @@ class EditorViewModel(
                 history.record(draft.withDetails(old.edited(event.value)), key, SystemClock.elapsedRealtime())
             }
             is EditorAction.Design -> {
+                if (locked(event.value, draft.design)) return notice(SaveNotice.STYLE_PREMIUM)
                 val brand = draft.design.style.brand != event.value.style.brand
                 when {
                     event.continuous -> history.record(draft.copy(design = event.value), "gesture")
@@ -574,9 +624,12 @@ class EditorViewModel(
             EditorAction.Undo -> history.undo()?.undo?.invoke()
             EditorAction.Redo -> history.redo()?.redo?.invoke()
             EditorAction.Finish, EditorAction.StopBatch -> return
-            is EditorAction.SavePreset -> return designTask(success = SaveNotice.PRESET_SAVED) {
-                presets.save(event.name, draft.design)
-                null
+            is EditorAction.SavePreset -> {
+                if (event.name !in state.value.presets && presetsFull()) return notice(SaveNotice.PRESET_LIMIT)
+                return designTask(success = SaveNotice.PRESET_SAVED) {
+                    presets.save(event.name, draft.design)
+                    null
+                }
             }
             is EditorAction.LoadPreset -> return designTask { presets.load(event.name) }
             is EditorAction.DeletePreset -> return designTask {
@@ -584,11 +637,53 @@ class EditorViewModel(
                 null
             }
         }
-        if (draft.details.point != history.current.details.point) cancelMap()
+        if (draft.details.point != history.current.details.point) {
+            cancelMap()
+            cancelAddress()
+        }
         publishDraft()
+        lookup?.let { fillAddress(it, replace = false) }
     }
 
     private fun notice(value: SaveNotice) = mutableState.update { it.copy(notice = value) }
+
+    private fun cancelAddress() {
+        addressJob?.cancel()
+        addressJob = null
+        if (state.value.lookingUpAddress) mutableState.update { it.copy(lookingUpAddress = false) }
+    }
+
+    private fun resetAddress() {
+        cancelAddress()
+        autoAddress = null
+    }
+
+    // The note is replaced only when the user asked for it, it is empty, or it still holds the address found earlier,
+    // so a caption typed by hand is never overwritten by a new location fix.
+    private fun fillAddress(point: Point, replace: Boolean) {
+        cancelAddress()
+        mutableState.update { it.copy(lookingUpAddress = true, notice = null) }
+        addressJob = viewModelScope.launch {
+            val found = try {
+                addresses.find(point)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            mutableState.update { it.copy(lookingUpAddress = false) }
+            val current = history.current
+            if (current.details.point != point) return@launch
+            if (found == null) return@launch notice(SaveNotice.ADDRESS_FAILED)
+            val note = current.details.note
+            if (replace || note.isBlank() || note == autoAddress) {
+                history.record(current.withDetails(current.details.copy(note = found)))
+                autoAddress = found
+                publishDraft()
+                notice(SaveNotice.ADDRESS_FILLED)
+            }
+        }
+    }
 
     private fun placeTask(work: suspend () -> Unit) {
         viewModelScope.launch {
@@ -617,6 +712,14 @@ class EditorViewModel(
         notice(success)
     }
 
+    // A map already on the device is free; only a new download counts towards the daily limit.
+    private fun fetchMap(point: Point): Bitmap {
+        maps.cached(point)?.let { return it }
+        val limit = if (access.allows(PremiumFeature.MORE_MAPS)) PlanLimits.PREMIUM_MAPS_PER_DAY else PlanLimits.FREE_MAPS_PER_DAY
+        if (mapQuota.used() >= limit) throw MapQuotaReached()
+        return maps.load(point).also { mapQuota.record() }
+    }
+
     private fun cancelMap() {
         mapJob?.cancel()
         mutableState.update { it.copy(loadingMap = false) }
@@ -633,7 +736,7 @@ class EditorViewModel(
         mutableState.update { it.copy(loadingMap = true, notice = null) }
         mapJob = viewModelScope.launch {
             try {
-                val image = withContext(Dispatchers.IO) { maps.load(point) }
+                val image = withContext(Dispatchers.IO) { fetchMap(point) }
                 val current = history.current
                 if (current.details.point == point) {
                     val media = current.media ?: LocationMedia(point)
@@ -642,6 +745,8 @@ class EditorViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: MapQuotaReached) {
+                if (isActive) notice(SaveNotice.MAP_DAILY)
             } catch (_: MapRateLimited) {
                 if (isActive) notice(SaveNotice.MAP_LIMIT)
             } catch (_: Exception) {
@@ -685,11 +790,15 @@ class EditorViewModel(
         viewModelScope.launch {
             try {
                 val (design, listing) = withContext(Dispatchers.IO) { work() to presets.listing() }
-                design?.let {
-                    history.record(history.current.copy(design = it))
+                val blocked = design != null && locked(design, history.current.design)
+                if (design != null && !blocked) {
+                    history.record(history.current.copy(design = design))
                     publishDraft()
                 }
-                mutableState.update { it.copy(presets = listing.names, favoritePresets = listing.favorites, notice = success) }
+                mutableState.update {
+                    it.copy(presets = listing.names, favoritePresets = listing.favorites,
+                        notice = if (blocked) SaveNotice.STYLE_PREMIUM else success)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -709,6 +818,7 @@ class EditorViewModel(
     private fun saveBatch(request: EditorAction.SaveBatch) {
         val batch = batchDrafts ?: return
         if (state.value.loadingMap) return
+        if (exportLocked()) return notice(SaveNotice.STYLE_PREMIUM)
         val previous = if (request.retry) state.value.batchResult ?: return else null
         mutableState.update { it.copy(saving = true, batchResult = null, notice = null, savedCopy = null) }
         viewModelScope.launch {
@@ -733,6 +843,7 @@ class EditorViewModel(
     private fun saveReport(request: EditorAction.SaveReport) {
         val batch = batchDrafts ?: return
         if (state.value.loadingMap) return
+        if (exportLocked()) return notice(SaveNotice.STYLE_PREMIUM)
         if (request.document in batch.photos) return notice(SaveNotice.REPORT_INVALID)
         val selected = when (val spec = request.spec) {
             is PhotoLayout -> batch.photos
@@ -752,6 +863,7 @@ class EditorViewModel(
         val photo = snapshot.photo ?: return
         if (snapshot.busy || snapshot.loadingMap || !snapshot.details.canSave) return
         if (batchDrafts != null && !requestBatchAccess()) return
+        if (exportLocked()) return notice(SaveNotice.STYLE_PREMIUM)
         if (document in snapshot.batch || document == photo) return notice(SaveNotice.FAILED)
         saveCopy(if (document == null) SaveNotice.GALLERY else SaveNotice.DOCUMENT) {
             exporter.save(photo, snapshot.draft.stamp(), document, snapshot.design, snapshot.draft.crop)
@@ -785,7 +897,6 @@ class EditorViewModel(
     }
 
     private companion object {
-        const val FREE_PROJECTS = 2
         const val SAVE_DELAY_MS = 1200L
     }
 }
